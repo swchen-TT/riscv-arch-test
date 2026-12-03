@@ -19,7 +19,7 @@ NUM_HARTS = 1;
 STACK_SIZE = 0x20000;
 
 OUTPUT_ARCH( "riscv" )
-ENTRY(rvtest_entry_point)
+ENTRY(tsee_entry_point)
 
 MEMORY
 {

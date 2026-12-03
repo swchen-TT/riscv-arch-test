@@ -20,7 +20,7 @@ The linker places the following output sections in order:
 
 | Section                             | Permissions | Contents                                                                                                                                   |
 | ----------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `.text.init`                        | R X         | Entry point (`rvtest_entry_point`), boot call, and jump to `.text.rvtest`.                                                                 |
+| `.text.init`                        | R X         | Entry point (`tsee_entry_point`), boot call, and jump to `.text.rvtest`.                                                                   |
 | `.text.rvtest`                      | R X         | All test code: initialization, trap handlers, the test body, and failure-reporting code.                                                   |
 | `.rodata` (aligned to 0x4000)       | R           | Read-only C data such as string literals.                                                                                                  |
 | `.data`                             | RW          | Initialized test data and the signature region (see below).                                                                                |
@@ -30,7 +30,7 @@ The linker places the following output sections in order:
 
 Any additional DUT-specific data sections (such as `.tohost` for HTIF) are emitted via `.pushsection` in the RVMODEL macros and placed by the linker as orphan sections.
 
-`rvtest_entry_point` is the first symbol in the `.text.init` section (which is the first section), so its address is set by `TEST_BASE` at the top of the linker script. For most DUTs, `TEST_BASE` is the same as `RAM_ORIGIN` and should be set to the reset vector of your processor. Advanced users can set the starting address to a different address, run a custom bootloader, and then jump to `rvtest_entry_point` to start the test. When `RAM_ORIGIN` differs from `TEST_BASE`, the `.text.init` output section uses an explicit `TEST_BASE` address so the linker does not start it at the beginning of the `MEMORY` region.
+`tsee_entry_point` is the first symbol in the `.text.init` section (which is the first section), so its address is set by `TEST_BASE` at the top of the linker script. For most DUTs, `TEST_BASE` is the same as `RAM_ORIGIN` and should be set to the reset vector of your processor. Advanced users can set the starting address to a different address, run a custom bootloader, and then jump to `tsee_entry_point` to start the test. When `RAM_ORIGIN` differs from `TEST_BASE`, the `.text.init` output section uses an explicit `TEST_BASE` address so the linker does not start it at the beginning of the `MEMORY` region.
 
 The sample linker scripts also define `RAM_ORIGIN`, `RAM_LENGTH`, and `NUM_HARTS` as user-editable variables above the `/* Most users should not need to modify anything below this line. */` comment. `RAM_ORIGIN` and `RAM_LENGTH` define the `ram` linker `MEMORY` region and should match the corresponding RISC-V Sail `memory.regions` entry in `sail.json`. The scripts assert that `TEST_BASE` is within `ram` and that the ELF fits in `ram`; if those assertions fail, update `link.ld` and the matching `sail.json` memory region. `STACK_SIZE` defaults to `0x20000` bytes per hart below that comment. `NUM_HARTS` and `STACK_SIZE` are provided to the ACT runtime as `__num_harts` and `__stack_size`. Only C tests use the stack, so the framework links assembly tests with `--defsym=__stack_size=128`; this override works because the scripts set `__stack_size` with `PROVIDE`, so keep it that way. A DUT whose RVMODEL macros need more stack than that can instead set `__stack_size = STACK_SIZE;` without `PROVIDE`, which overrides the `--defsym`.
 
@@ -38,11 +38,11 @@ Additional details on what each section contains and why each section is needed 
 
 ## `.text.init` Section Layout
 
-| Symbol / Region      | Purpose                                                                                                  |
-| -------------------- | -------------------------------------------------------------------------------------------------------- |
-| `rvtest_entry_point` | Entry point. Calls `rvmodel_boot` (in the `.text.rvmodel` section) then falls through to `.text.rvtest`. |
+| Symbol / Region    | Purpose                                                                                                                                            |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tsee_entry_point` | Entry point. `rvtest_entry_point` is the same address. Calls `rvmodel_boot` (in the `.text.rvmodel` section) then falls through to `.text.rvtest`. |
 
-`.text.init` is intentionally kept in a separate output section so that `.balign`/`.p2align` directives in test code do not increase `.text.init`'s alignment and shift `rvtest_entry_point` to an unexpected address. For example, [CV32E20](../config/cores/cve2/cv32e20/link.ld) has a reset vector of 0x4000 (`TEST_BASE = 0x00004000` in the linker script). Some tests (e.g. `I-jal-00`) have large `.p2align` directives (`.p2align 14`). Output sections are aligned to the maximum internal alignment of all input sections, so if the test code was in the same section as the entry point, then the entry point would need to be aligned to 16K and the CV32E20 reset vector would not line up.
+`.text.init` is intentionally kept in a separate output section so that `.balign`/`.p2align` directives in test code do not increase `.text.init`'s alignment and shift `tsee_entry_point` to an unexpected address. For example, [CV32E20](../config/cores/cve2/cv32e20/link.ld) has a reset vector of 0x4000 (`TEST_BASE = 0x00004000` in the linker script). Some tests (e.g. `I-jal-00`) have large `.p2align` directives (`.p2align 14`). Output sections are aligned to the maximum internal alignment of all input sections, so if the test code was in the same section as the entry point, then the entry point would need to be aligned to 16K and the CV32E20 reset vector would not line up.
 
 ## `.text.rvtest` Section Layout
 

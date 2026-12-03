@@ -297,8 +297,8 @@ Complete examples are available for an example DUT ([config/cores/cvw/cvw-rv64gc
 
 A linker script is needed to place the code and data regions in the appropriate place for the DUT's memory map. This can be customized as needed, but it must adhere to the following requirements:
 
-- The `ENTRY` point must be `rvtest_entry_point`.
-  - DUT-specific boot code can be run using the `RVMODEL_BOOT` macro, which `rvtest_entry_point` will jump to before anything else.
+- The `ENTRY` point must be `tsee_entry_point`. Older linker scripts may use `rvtest_entry_point`, which is the same address.
+  - DUT-specific boot code can be run using the `RVMODEL_BOOT` macro, which `tsee_entry_point` will jump to before anything else.
 - There must be a `.text.init` output section that starts at `TEST_BASE`, contains the `.text.init` input section (i.e. `.text.init TEST_BASE : { *(.text.init) }`).
 - There must be a `.text.rvtest` output section that contains the `.text.rvtest` input sections (i.e. `.text.rvtest . : { *(.text.rvtest) *(.text.rvtest.*) } > ram`). This must follow the `.text.init` section.
 - The linker script should define a `MEMORY` region for the RAM used by the test ELF and place all standard ACT sections in that region.
@@ -318,7 +318,7 @@ For an example linker script that should work for most basic implementations, se
 - `TEST_BASE`: starting address of the ELF, usually the DUT reset vector. For most DUTs this is `RAM_ORIGIN`.
 - `NUM_HARTS`: number of harts the test should initialize stacks for.
 
-`STACK_SIZE` is defined below that comment and defaults to `0x20000` bytes per hart. Users with special needs can customize the lower section layout, change `STACK_SIZE`, or start at their own boot code (leaving the `RVMODEL_BOOT` macro blank) and then jump to `rvtest_entry_point`.
+`STACK_SIZE` is defined below that comment and defaults to `0x20000` bytes per hart. Users with special needs can customize the lower section layout, change `STACK_SIZE`, or start at their own boot code (leaving the `RVMODEL_BOOT` macro blank) and then jump to `tsee_entry_point`.
 
 > [!NOTE]
 >
