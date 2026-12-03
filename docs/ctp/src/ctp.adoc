@@ -33,6 +33,8 @@ include::req.adoc[]
 
 include::abstraction.adoc[]
 
+include::act.adoc[]
+
 include::coverage.adoc[]
 
 include::ref.adoc[]

@@ -9,6 +9,8 @@ The abstraction layer provides a set of macros that allow test programs and cove
 * RVMODEL DUT-specific macros (semihosting/trick box)
 * Memory map (linker script)
 
+This chapter defines the interface between a DUT and the tests.  <<act-runtime>> describes how ACT's own tests and runtime use it.
+
 Fundamental design considerations are:
 
 * For unprivileged extensions, RISC-V tests cannot assume the existence of any privileged capabilities whatsoever unless a profile explicitly requires them.  For example, RV32I tests should be able to run on a microcontroller that does not implement any CSRs, including `mtvec`, and thus cannot have a trap handler.
@@ -19,9 +21,24 @@ Fundamental design considerations are:
 
 * To reduce the risk of bugs from uninitialized state and the burden on test developers, the boot process places known values in all applicable GPRs and CSRs.
 
-The boot sequence boots to the lowest available privilege mode sufficient to run the tests.  Tests may define the BOOT_TO_MMODE or BOOT_TO_SMODE symbols to force booting to M-mode or S-mode, respectively, if the DUT supports those modes.  If neither symbol is defined, the boot sequence boots to U-mode if supported, and M-mode (possibly custom) otherwise. Note that hypervisor tests should define BOOT_TO_SMODE to boot into S (effectively HS)-mode and then are responsible for setting up and switching to VS/VU mode if desired.
+[[naming]]
+=== Naming
 
-In the ACT framework, BOOT_TO_MMODE is defined when REQUIRED_EXTENSIONS contains Sm.  BOOT_TO_SMODE is defined when REQUIRED_EXTENSIONS contains S. Otherwise, neither symbol is defined.  Hence, privileged tests that specify Sm, S, or U will boot into these modes, respectively.  Unprivileged tests run in U-mode if supported, and in M-mode (possibly custom) otherwise.  Another consequence is that if the DUT defines STANDARD_SM_SUPPORTED, then the trap handler is enabled even for unprivileged tests, helping produce graceful error messages for illegal instructions.  However, a simple core such as an RV32I microcontroller may not enable STANDARD_SM_SUPPORTED and will not set up a trap handler.
+The prefix of a name tells which side of the interface it belongs to.
+
+[[t-naming]]
+.Name Prefixes
+[options=header]
+[cols="1, 3, 1", options=header]
+|===
+|Prefix|Meaning|Defined by
+|`RVMODEL_`, `rvmodel_`|DUT-specific macros that the tests call, such as halt, I/O, interrupts and boot hooks|DUT
+|`TSBI_`|T-SBI calls (see <<t-tsbi>>)|This specification. The T-SEE serves them.
+|`TSEE_`, `tsee_`|The boundary of the T-SEE, such as its entry points|This specification
+|`RVTEST_`, `rvtest_`|ACT internals. They are not part of the interface.|ACT
+|===
+
+Names in lowercase are symbols.  Names in uppercase are macros or linker-script constants.  Configuration parameters, such as `STANDARD_SM_SUPPORTED` and the `*_SUPPORTED` parameters from the UDB, have no prefix.
 
 === Controlling Parameters
 
@@ -29,51 +46,20 @@ Every DUT has `S_SUPPORTED`, `U_SUPPORTED`, and `H_SUPPORTED` parameters from th
 
 A DUT with no CSRs at all, such as an RV32I microcontroller, still declares `Sm` in its UDB config, because UDB defines `MXLEN` only when `Sm` is implemented, but does not declare `Zicsr`. It leaves `STANDARD_SM_SUPPORTED` undefined, so the boot code and trap handler touch no CSRs, and sets `include_priv_tests: False` in its `test_config.yaml`, so the privileged tests that the `Sm` declaration would otherwise select are skipped. `config/cores/picorv32/picorv32-rv32imc` is an example.
 
+[[boot-sequence]]
 === Boot Sequence
 
 The user is responsible for loading the test ELF onto the DUT and jumping to `rvtest_entry_point`.  The user may optionally run some other firmware or custom boot loader that performs DUT-specific initialization before loading the test ELF.
 
-The test ELF begins with the `RVTEST_BEGIN` macro, which defines `rvtest_entry_point` (at an address specified in the link.ld file), and jumps to `rvmodel_boot`.
+The boot code then calls these DUT-specific steps, in order:
 
-`rvmodel_boot` in turn calls the `RVMODEL_BOOT` macro, which optionally contains DUT-specific boot code such as turning on a PLL or memory controller.  This macro can be empty or undefined in the common case that no DUT-specific boot code is required or that the DUT-specific boot is performed earlier by a separate bootloader.
-
-Next, `rvmodel_boot` calls `RVMODEL_IO_INIT` to perform any necessary I/O initialization, such as configuring baud rate and flow control in a UART.  This macro can also be empty or undefined if no I/O initialization is needed.
-
-Next, `rvmodel_boot` calls `RVTEST_BOOT_TO_MMODE` to set up the trap handlers and initialize M-mode CSRs. This macro first checks if `RVMODEL_BOOT_TO_MMODE` is defined. If undefined, it runs default boot code assuming standard M-mode. If defined, it runs the DUT-specific `RVMODEL_BOOT_TO_MMODE` that performs the same general steps for custom M-mode. The default boot code touches CSRs only when `STANDARD_SM_SUPPORTED` is defined, so a DUT with no M-mode CSRs, such as an RV32I DUT, leaves both `STANDARD_SM_SUPPORTED` and `RVMODEL_BOOT_TO_MMODE` undefined.
-
-CSR initialization includes
-
-* mie/mip = 0 (disable all interrupts)
-* mideleg/medeleg = 0 (don't delegate traps unless turned on during S-mode boot)
-* mstatus (SXLEN/UXLEN = MXLEN, SBE/UBE = MBE, other features off)
-* menvcfg (enable unpriv features if U supported)
-* mstateen0 (enable unpriv features if SMSTATEN_SUPPORTED)
-* mcountinhibit = 0 (if implemented)
-* mhpmenvent3...31/h = 0
-* mseccfg (disable features if supported)
-* mnstatus (disable resumable NMI fields if SMRNMI_SUPPORTED)
-* pmpaddr0/pmpcfg0 if PMP_ENTRIES > 0
-* turn off virtual memory and perform sfence.vma to synchronize MMU if SV32_SUPPORTED or SV39_SUPPORTED
+. `RVMODEL_BOOT`, which optionally contains DUT-specific boot code such as turning on a PLL or memory controller.  This macro can be empty or undefined in the common case that no DUT-specific boot code is required or that the DUT-specific boot is performed earlier by a separate bootloader.
+. `RVMODEL_IO_INIT`, which performs any necessary I/O initialization, such as configuring baud rate and flow control in a UART.  This macro can also be empty or undefined if no I/O initialization is needed.
+. The M-mode boot, which sets up the trap handlers and initializes M-mode CSRs.  A DUT with standard M-mode uses the reference boot code.  A DUT with a custom M-mode defines `RVMODEL_BOOT_TO_MMODE` to replace it, and must leave the state that the reference boot code leaves (see <<act-boot-sequence>>).
 
 Even if standard M-mode is not supported or RVMODEL_BOOT_TO_MMODE is defined, the boot code still attempts to turn on mstatus.FS/VS if float or vector is supported, because these are needed for unprivileged tests, even on a RV32I DUT that has no other M-mode features.
 
-The boot process ends in M-mode if the BOOT_TO_MMODE symbol is defined in the test (for tests intended to run in machine mode), or if no lower privilege mode is supported.
-
-If the test is continuing to boot to a lower privilege mode, it next checks if `S_SUPPORTED` and, if so, calls `RVTEST_BOOT_TO_SMODE`. This initializes S-mode CSRs, and adjusts M-mode CSRs such as trap delegation and environment configuration. It then enters S-mode. A DUT with a nonstandard M-mode replaces the reference T-SEE rather than this routine.
-
-S-mode CSR initialization includes
-
-* medeleg = 0xFCB5FF (delegate all exceptions except for ecall from M and S mode, and double traps)
-* mideleg = 0x366 (delegate all user and supervisor-mode interrupts, including counter overflow)
-* sstateen0 (enable unprivileged features if SSSTATEEN)
-* scounteren = all 1s (enable counter access from lower priv modes)
-* senvcfg (enable unpriv features)
-
-The boot process ends in S-mode if the BOOT_TO_SMODE symbol is defined in the test (for tests intended to run in supervisor mode).
-
-If the test is not intended to run in S-mode, and U-mode is supported, `rvmodel_boot` calls `RVTEST_BOOT_TO_UMODE`, which switches to U-mode through T-SBI.
-
-Finally, `rvmodel_boot` clears the trap counter and runs `RVTEST_INIT_REGS`, which initializes the integer, floating-point and vector registers, then sets up the signature pointer and checks a canary if applicable. It then jumps to `rvtest_code_begin` to start the test.
+<<act-boot-sequence>> describes the rest of the reference boot code.
 
 [[rvmodel-macros]]
 === RVMODEL DUT-Specific Macros
@@ -101,7 +87,7 @@ The RVMODEL DUT-Specific Macros are given in <<t-rvmodel>>. The "Can Be Empty?" 
 |===
 |Macro|Description|Can be Empty?|Mode
 |RVMODEL_BOOT|Perform boot operations, such as turning on a phase-locked loop or DRAM controller or initializing custom state. Cannot clobber `x1`/`ra`, but any other registers may be trashed.|Empty or omitted if no boot operations are needed, or a separate DUT-specific executable is used for booting before loading and invoking the test ELF.| Machine
-|RVMODEL_BOOT_TO_MMODE|Replaces the default M-mode boot in `RVTEST_BOOT_TO_MMODE` (trap handler setup and M-mode CSR initialization) for a DUT with a custom M-mode that cannot run it. It must leave the trap handlers set up as the default does.|Omit for a standard M-mode, and for a DUT with no M-mode CSRs that leaves `STANDARD_SM_SUPPORTED` undefined. | Machine
+|RVMODEL_BOOT_TO_MMODE|Replaces the reference M-mode boot (trap handler setup and M-mode CSR initialization) for a DUT with a custom M-mode that cannot run it. It must leave the trap handlers set up as the default does.|Omit for a standard M-mode, and for a DUT with no M-mode CSRs that leaves `STANDARD_SM_SUPPORTED` undefined. | Machine
 |RVMODEL_HALT_PASS|Terminate test with a pass indication.  When the test is run in simulation, this should end the simulation.|No | Any
 |RVMODEL_HALT_FAIL|Terminate test with a fail indication.  When the test is run in simulation, this should end the simulation.|No | Any
 |RVMODEL_IO_INIT(_R1, _R2, _R3)|Initialization steps needed prior to writing to the console. _R1, _R2, and _R3 are temporary registers that may be trashed by the macro.|Empty or omitted if no I/O initialization is needed. | Machine
@@ -139,7 +125,7 @@ The RVMODEL DUT-Specific Macros are given in <<t-rvmodel>>. The "Can Be Empty?" 
 |RVMODEL_MTIME_ADDRESS|The address of the memory-mapped `mtime` register, used for timer accesses and interrupts.|Omit only if machine timer interrupts are not implemented and Sstc, if implemented, has Zicntr to read `time`. | n/a
 |RVMODEL_MTIMECMP_ADDRESS|The address of the memory-mapped `mtimecmp` register, used for timer interrupts.| Omit if machine timer interrupts are not implemented. | n/a
 |RVMODEL_INTERRUPT_LATENCY|Expected latency (in cycles/NOPs) for interrupt trap processing. Ensures interrupt is received and can be processed before test continues.|Can be 0 if interrupt controller adds no delay. Omit if the DUT has neither standard M-mode (`STANDARD_SM_SUPPORTED`) nor S-mode. | n/a
-|RVMODEL_TIMER_INT_SOON_DELAY|The delay (in timer ticks) before a timer interrupt fires when an interrupt is requested "soon". Used in logic such as `mtimecmp = mtime + delay`. Must be long enough for the test to return from the `RVTEST_SET_*_INT_SOON_*` routine and reach the instruction under test before the interrupt fires. When the test runs below machine mode that routine takes a T-SBI round trip through the machine-mode trap handler, so the delay must cover an `ecall`, the handler, and the return to the original mode.| If timer interrupts, `wfi`, and `wrs` are not tested. Omit if the DUT has neither standard M-mode (`STANDARD_SM_SUPPORTED`) nor S-mode. | n/a
+|RVMODEL_TIMER_INT_SOON_DELAY|The delay (in timer ticks) before a timer interrupt fires when an interrupt is requested "soon". Used in logic such as `mtimecmp = mtime + delay`. Must be long enough for the test to return from the routine that requests the interrupt and reach the instruction under test before the interrupt fires. When the test runs below machine mode that routine takes a T-SBI round trip through the machine-mode trap handler, so the delay must cover an `ecall`, the handler, and the return to the original mode.| If timer interrupts, `wfi`, and `wrs` are not tested. Omit if the DUT has neither standard M-mode (`STANDARD_SM_SUPPORTED`) nor S-mode. | n/a
 |RVMODEL_DATA_SECTION|DUT-specific data that will be placed in a .data section. Used for memory-mapped regions like `tohost`/`fromhost`.  |Yes, if not needed by DUT. | n/a
 |RVMODEL_INVISIBLE_TRAP_HANDLER(_PC_REG, _INSTRUCTION_REG, _ACTION_REG, _DEST_REG, _VALUE_REG)|Optionally emulates an illegal instruction in the M-mode invisible trap handler. `_PC_REG` and `_INSTRUCTION_REG` are read-only and contain the trapping PC and instruction, respectively. `_ACTION_REG`, `_DEST_REG`, and `_VALUE_REG` may be changed. See <<invisible-traps>> for full details.|Omit if the DUT has no invisible trap emulation. | Machine
 |RVMODEL_FENCEI|The instruction that makes instruction fetch see code the framework has just stored (a relocated trap trampoline or code in a PMP region), used in place of `fence.i`. It must be one instruction, or a `jal` to a DUT routine, so that code size does not depend on the DUT.|Omit to use `fence.i` with Zifencei and `nop` without it (instruction fetch is then assumed to be coherent with stores). | Any
@@ -165,7 +151,7 @@ To skip a type of access fault, do not define `RVMODEL_ACCESS_FAULT_ADDRESS`, an
 ====
 
 [NOTE]
-If a macro needs machine mode privileges to perform its function but might be called from any mode, it must change privilege level.  For example, if RVMODEL_IO_WRITE_STR needs machine mode to access a UART, it may call RVTEST_TSBI_GOTO_MMODE or use a T-SBI call to access UART memory.  Printing (and halting) is done at the end of a test, so there is no need to return to the previous privilege mode.
+If a macro needs machine mode privileges to perform its function but might be called from any mode, it must use T-SBI calls for the accesses that need them.  For example, if RVMODEL_IO_WRITE_STR needs machine mode to access a UART, it writes the UART with TSBI_SW or TSBI_SD to the UART's physical address.  A macro must not switch to M-mode with an ACT call such as RVTEST_GOTO_MMODE: ACT calls are not part of the T-SBI, so a T-SEE need not serve them, and a T-SBI store does the same job.
 
 ==== The M-Mode Dance
 
@@ -283,11 +269,7 @@ For some systems, this may involve configuring a non-default physical address an
 
 === File Organization
 
-Standard macros are defined in `tests/env`.  DUT-specific macros are defined in `rvmodel_macros.h`, which is in a DUT-specific config directory (e.g. `config/<dut>/<version>/rvmodel_macros.h` for predefined simulators, or out-of-tree for custom DUTs).
-
-Standard framework macros begin with `RVTEST`.  They include `rvtest_setup.h` for boot macros and `rvtest_trap_handler.h` for standard trap handlers, and `rvtest_failure_code.h` for error reporting. Other macros are defined in ***util.h, ... describe further
-
-DUT-specific macros begin with `RVMODEL`.  Some `RVTEST` macros check if corresponding `RVMODEL` macros are defined and invoke the `RVMODEL` macro instead for DUTs with custom M-mode, when defined.
+Standard macros are defined in `tests/env`.  DUT-specific macros are defined in `rvmodel_macros.h`, which is in a DUT-specific config directory (e.g. `config/<dut>/<version>/rvmodel_macros.h` for predefined simulators, or out-of-tree for custom DUTs).  <<naming>> gives the prefixes, and <<act-runtime>> describes the framework files.
 
 === Test Supervisor Binary Interface (T-SBI)
 
@@ -321,48 +303,10 @@ The SBI is invoked with the `ecall` instruction.  The operation is passed in `a0
 For example, an S-mode program can request setting `mstatus.TW` with a CSR_SET call corresponding to `csrrs x0, mstatus, a1` (`a0` = 0x3005a073) with `a1` containing a 1 in bit 21 (the `TW` bit) and all other bits 0. The ACT trap handler implements this using an instruction table. If a custom M-mode does not implement `mstatus.TW`, it must emulate the behavior in some other way. Similarly, S-mode can read `mip` to `a0` with a CSR_READ call corresponding to `csrrs a0, mip, x0` (`a0` = 0x34402573).
 
 
-The ACT trap handlers implement an additional set of convenience calls changing between privilege modes in a standard fashion.  This includes changing to M-mode.  The behavior in M-mode is only predictable if STANDARD_SM_SUPPORTED is true. Another suite with different trap handlers might not support these calls.
+[[tsbi-reserved]]
+==== Reserved Operations
 
-[[t-syscalls]]
-.Additional ACT System Calls
-[options=header]
-[cols="1, 1, 2", options=header]
-[%AUTOWIDTH]
-|===
-|Function Name|Operation(`a0`)|Description
-|TSBI_GOTO_MMODE|0x00000001|Switches to M-mode from any privilege mode.  Behavior may be unpredictable if STANDARD_SM_SUPPORTED is false.
-|TSBI_GOTO_SMODE|0x00000002|Switches to S/HS-mode from any privilege mode.
-|TSBI_GOTO_UMODE|0x00000003|Switches to U-mode from any privilege mode.
-|TSBI_GOTO_VSMODE|0x00000004|Switches to VS-mode from any privilege mode.
-|TSBI_GOTO_VUMODE|0x00000005|Switches to VU-mode from any privilege mode.
-|===
-
-NOTE: The ACT S/HS and VS-mode trap handlers implement the same calls.  Each trap handler performs the request if possible at the current privilege level, or else makes another `ecall` to pass the request up the privilege chain if necessary.  For example, GOTO_MMODE is always passed up the chain.  A CSR access to S-mode CSRs is handled by the S-mode handler, while a CSR access to M-mode received by the S-mode handler is passed up to the M-mode handler by an `ecall` with unchanged arguments.
-
-==== System Call Macros
-
-The following macros are defined for developer convenience to access the T-SBI and ACT system calls.  They are not required.
-
-* RVTEST_TSBI_ECALL_TEST(): records the `ecall` in the trap signature and returns xEPC in `a0`
-* RVTEST_TSBI_CSR_SET(csr, imm)
-* RVTEST_TSBI_CSR_CLEAR(csr, imm)
-* RVTEST_TSBI_CSR_WRITE(csr, imm)
-* RVTEST_TSBI_CSR_WRITE_A1(csr): write value in `a1`
-* RVTEST_TSBI_CSR_READ(csr): returns value in `a0`
-* RVTEST_TSBI_SFENCE_VMA
-+
-`csr` is the 12-bit CSR number (e.g. `CSR_MIP` from `encoding.h`) and `imm` is a constant that the macro loads into `a1` with `li` before the call.
-* RVTEST_TSBI_GOTO_MMODE
-* RVTEST_TSBI_GOTO_SMODE
-* RVTEST_TSBI_GOTO_UMODE
-* RVTEST_TSBI_GOTO_VSMODE
-* RVTEST_TSBI_GOTO_VUMODE
-* RVTEST_TSBI_LW: performs `lw a0, 0(a1)` with machine-mode privileges.  Returns result in `a0`.  Used to read `mtime` or access other memory-mapped I/O.
-* RVTEST_TSBI_LWP4: performs `lw a0, 4(a1)` with machine-mode privileges.  Returns result in `a0`.  Used to read `mtime` or access other memory-mapped I/O.
-* RVTEST_TSBI_LD: performs `ld a0, 0(a1)` with machine-mode privileges.  Returns result in `a0`.  Used to read `mtime` or access other memory-mapped I/O. RV64 only.
-* RVTEST_TSBI_SW: performs `sw a2, 0(a1)` with machine-mode privileges.  Used to write memory-mapped I/O such as `mtimecmp` or `msip`.
-* RVTEST_TSBI_SWP4: performs `sw a2, 4(a1)` with machine-mode privileges.  Used to write memory-mapped I/O such as `mtimecmph`.
-* RVTEST_TSBI_SD: performs `sd a2, 0(a1)` with machine-mode privileges.  Used to write memory-mapped I/O such as `mtimecmp` or `msip`. RV64 only.
+Operations 0x00000001 to 0x00000005 are reserved for ACT's calls, which change privilege mode (see <<act-calls>>).  They are not T-SBI calls, and code outside ACT must not use them.  ACT's own tests use them, though: the reference boot code enters S-mode and U-mode with them, and when `STANDARD_SM_SUPPORTED` is defined, ACT's machine-mode tests and end-of-test code return to M-mode with them.  So a DUT that replaces the reference M-mode trap handler must also serve them to run ACT's tests.
 
 TODO
 
