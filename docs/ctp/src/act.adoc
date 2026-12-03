@@ -1,0 +1,109 @@
+[[act-runtime]]
+== ACT Runtime
+
+This chapter describes how ACT's own tests and runtime use the abstraction layer. It is not part of the interface between a DUT and the tests, which <<abstraction-layer>> defines. Names in this chapter use the `RVTEST` prefix, which marks ACT internals (see <<naming>>).
+
+=== Boot Mode Selection
+
+The boot sequence boots to the lowest available privilege mode sufficient to run the tests.  Tests may define the BOOT_TO_MMODE or BOOT_TO_SMODE symbols to force booting to M-mode or S-mode, respectively, if the DUT supports those modes.  If neither symbol is defined, the boot sequence boots to U-mode if supported, and M-mode (possibly custom) otherwise. Note that hypervisor tests should define BOOT_TO_SMODE to boot into S (effectively HS)-mode and then are responsible for setting up and switching to VS/VU mode if desired.
+
+Tests for M-mode or S-mode features define BOOT_TO_MMODE or BOOT_TO_SMODE, respectively. Tests for U-mode features omit both symbols and require U-mode support. Unprivileged tests also omit both symbols and run in U-mode if supported, and in M-mode (possibly custom) otherwise. If the DUT defines STANDARD_SM_SUPPORTED, the trap handler is enabled even for unprivileged tests, helping produce graceful error messages for illegal instructions. However, a simple core such as an RV32I microcontroller may not enable STANDARD_SM_SUPPORTED and will not set up a trap handler.
+
+[[act-boot-sequence]]
+=== Reference Boot Sequence
+
+This section describes the boot code in `tests/env/rvtest_setup.h`. <<boot-sequence>> lists the steps that a DUT provides.
+
+The test ELF begins with the `RVTEST_BEGIN` macro, which defines `rvtest_entry_point` (at an address specified in the link.ld file), and jumps to `rvmodel_boot`.
+
+`rvmodel_boot` calls `RVMODEL_BOOT` and then `RVMODEL_IO_INIT`.
+
+Next, `rvmodel_boot` calls `RVTEST_BOOT_TO_MMODE` to set up the trap handlers and initialize M-mode CSRs. This macro first checks if `RVMODEL_BOOT_TO_MMODE` is defined. If undefined, it runs default boot code assuming standard M-mode. If defined, it runs the DUT-specific `RVMODEL_BOOT_TO_MMODE` that performs the same general steps for custom M-mode. The default boot code touches CSRs only when `STANDARD_SM_SUPPORTED` is defined, so a DUT with no M-mode CSRs, such as an RV32I DUT, leaves both `STANDARD_SM_SUPPORTED` and `RVMODEL_BOOT_TO_MMODE` undefined.
+
+CSR initialization includes
+
+* mie/mip = 0 (disable all interrupts)
+* mideleg/medeleg = 0 (don't delegate traps unless turned on during S-mode boot)
+* mstatus (SXLEN/UXLEN = MXLEN, SBE/UBE = MBE, other features off)
+* menvcfg (enable unpriv features if U supported)
+* mstateen0 (enable unpriv features if SMSTATEEN_SUPPORTED)
+* mcountinhibit = 0 (if implemented)
+* mhpmevent3...31/h = 0
+* mseccfg (disable features if supported)
+* mnstatus (disable resumable NMI fields if SMRNMI_SUPPORTED)
+* pmpaddr0/pmpcfg0 if PMP_ENTRIES > 0
+* turn off virtual memory and perform sfence.vma to synchronize MMU if SV32_SUPPORTED or SV39_SUPPORTED
+
+The boot process ends in M-mode if the BOOT_TO_MMODE symbol is defined in the test (for tests intended to run in machine mode), or if no lower privilege mode is supported.
+
+If the test is continuing to boot to a lower privilege mode, it next checks if `S_SUPPORTED` and, if so, calls `RVTEST_BOOT_TO_SMODE`. This initializes S-mode CSRs, and adjusts M-mode CSRs such as trap delegation and environment configuration. It then enters S-mode with `RVTEST_GOTO_SMODE`. A DUT with a nonstandard M-mode replaces the reference T-SEE rather than this routine.
+
+S-mode CSR initialization includes
+
+* medeleg = 0xFCB5FF (delegate all exceptions except for ecall from M and S mode, and double traps)
+* mideleg = 0x366 (delegate all user and supervisor-mode interrupts, including counter overflow)
+* sstateen0 (enable unprivileged features if SSSTATEEN)
+* scounteren = all 1s (enable counter access from lower priv modes)
+* senvcfg (enable unpriv features)
+
+The boot process ends in S-mode if the BOOT_TO_SMODE symbol is defined in the test (for tests intended to run in supervisor mode).
+
+If the test is not intended to run in S-mode, and U-mode is supported, `rvmodel_boot` calls `RVTEST_BOOT_TO_UMODE`, which switches to U-mode with `RVTEST_GOTO_UMODE`.
+
+Finally, `rvmodel_boot` clears the trap counter and runs `RVTEST_INIT_REGS`, which initializes the integer, floating-point and vector registers, then sets up the signature pointer and checks a canary if applicable. It then jumps to `rvtest_code_begin` to start the test.
+
+=== Framework Files
+
+Standard framework macros begin with `RVTEST` and are defined in `tests/env`.  They include `rvtest_setup.h` for boot macros, `rvtest_trap_handler.h` for standard trap handlers, and `rvtest_failure_code.h` for error reporting. Other macros are defined in `utils.h`.
+
+Some `RVTEST` macros check if corresponding `RVMODEL` macros are defined and invoke the `RVMODEL` macro instead for DUTs with custom M-mode, when defined.
+
+[[act-calls]]
+=== ACT Calls
+
+ACT's trap handlers serve an additional set of calls that change between privilege modes in a standard fashion.  This includes changing to M-mode.  The behavior in M-mode is only predictable if STANDARD_SM_SUPPORTED is true.
+
+ACT calls use the T-SBI calling convention, but they are not T-SBI calls.  The T-SBI reserves their operation codes (see <<tsbi-reserved>>).  Code outside ACT, including the RVMODEL macros, must not use them.
+
+[[t-act-calls]]
+.ACT Calls
+[options=header]
+[cols="1, 1, 2", options=header]
+[%AUTOWIDTH]
+|===
+|Function Name|Operation(`a0`)|Description
+|RVTEST_GOTO_MMODE|0x00000001|Switches to M-mode from any privilege mode.  Behavior may be unpredictable if STANDARD_SM_SUPPORTED is false.
+|RVTEST_GOTO_SMODE|0x00000002|Switches to S/HS-mode from any privilege mode.
+|RVTEST_GOTO_UMODE|0x00000003|Switches to U-mode from any privilege mode.
+|RVTEST_GOTO_VSMODE|0x00000004|Switches to VS-mode from any privilege mode.
+|RVTEST_GOTO_VUMODE|0x00000005|Switches to VU-mode from any privilege mode.
+|===
+
+`tests/env/tsbi.h` defines these operation codes as `TSBI_GOTO_MMODE` through `TSBI_GOTO_VUMODE`.
+
+NOTE: The ACT S/HS and VS-mode trap handlers implement the same calls, and the T-SBI calls.  Each trap handler performs the request if possible at the current privilege level, or else makes another `ecall` to pass the request up the privilege chain if necessary.  For example, RVTEST_GOTO_MMODE is always passed up the chain.  A CSR access to S-mode CSRs is handled by the S-mode handler, while a CSR access to M-mode received by the S-mode handler is passed up to the M-mode handler by an `ecall` with unchanged arguments.
+
+=== Call Macros
+
+The following macros are defined in `tests/env/rvtest_trap_handler.h` for developer convenience to make T-SBI calls and ACT calls.  They are not required.
+
+* RVTEST_TSBI_ECALL_TEST(): records the `ecall` in the trap signature and returns xEPC in `a0`
+* RVTEST_TSBI_CSR_SET(csr, imm)
+* RVTEST_TSBI_CSR_CLEAR(csr, imm)
+* RVTEST_TSBI_CSR_WRITE(csr, imm)
+* RVTEST_TSBI_CSR_WRITE_A1(csr): write value in `a1`
+* RVTEST_TSBI_CSR_READ(csr): returns value in `a0`
+* RVTEST_TSBI_SFENCE_VMA
++
+`csr` is the 12-bit CSR number (e.g. `CSR_MIP` from `encoding.h`) and `imm` is a constant that the macro loads into `a1` with `li` before the call.
+* RVTEST_TSBI_GOTO_MMODE
+* RVTEST_TSBI_GOTO_SMODE
+* RVTEST_TSBI_GOTO_UMODE
+* RVTEST_TSBI_GOTO_VSMODE
+* RVTEST_TSBI_GOTO_VUMODE
+* RVTEST_TSBI_LW: performs `lw a0, 0(a1)` with machine-mode privileges.  Returns result in `a0`.  Used to read `mtime` or access other memory-mapped I/O.
+* RVTEST_TSBI_LWP4: performs `lw a0, 4(a1)` with machine-mode privileges.  Returns result in `a0`.  Used to read `mtime` or access other memory-mapped I/O.
+* RVTEST_TSBI_LD: performs `ld a0, 0(a1)` with machine-mode privileges.  Returns result in `a0`.  Used to read `mtime` or access other memory-mapped I/O. RV64 only.
+* RVTEST_TSBI_SW: performs `sw a2, 0(a1)` with machine-mode privileges.  Used to write memory-mapped I/O such as `mtimecmp` or `msip`.
+* RVTEST_TSBI_SWP4: performs `sw a2, 4(a1)` with machine-mode privileges.  Used to write memory-mapped I/O such as `mtimecmph`.
+* RVTEST_TSBI_SD: performs `sd a2, 0(a1)` with machine-mode privileges.  Used to write memory-mapped I/O such as `mtimecmp` or `msip`. RV64 only.

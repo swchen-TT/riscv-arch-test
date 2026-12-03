@@ -34,6 +34,8 @@ include::req.adoc[]
 
 include::abstraction.adoc[]
 
+include::act.adoc[]
+
 include::coverage.adoc[]
 
 include::unpriv.adoc[]
