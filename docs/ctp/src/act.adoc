@@ -85,7 +85,7 @@ NOTE: The ACT S/HS and VS-mode trap handlers implement the same calls, and the T
 
 === Call Macros
 
-The following macros are defined in `tests/env/rvtest_trap_handler.h` for developer convenience to make T-SBI calls and ACT calls.  They are not required.
+The following macros are defined in `tests/env/rvtest_tsbi.h` for developer convenience to make T-SBI calls and ACT calls.  They are not required.  The header depends only on `tsbi.h`.
 
 * RVTEST_TSBI_ECALL_TEST(): records the `ecall` in the trap signature and returns xEPC in `a0`
 * RVTEST_TSBI_CSR_SET(csr, imm)
