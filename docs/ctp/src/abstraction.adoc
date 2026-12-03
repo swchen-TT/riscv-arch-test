@@ -55,7 +55,7 @@ The boot code then calls these DUT-specific steps, in order:
 
 . `RVMODEL_BOOT`, which optionally contains DUT-specific boot code such as turning on a PLL or memory controller.  This macro can be empty or undefined in the common case that no DUT-specific boot code is required or that the DUT-specific boot is performed earlier by a separate bootloader.
 . `RVMODEL_IO_INIT`, which performs any necessary I/O initialization, such as configuring baud rate and flow control in a UART.  This macro can also be empty or undefined if no I/O initialization is needed.
-. The M-mode boot, which sets up the trap handlers and initializes M-mode CSRs.  A DUT with standard M-mode uses the reference boot code.  A DUT with a custom M-mode defines `RVMODEL_BOOT_TO_MMODE` to replace it, and must leave the state that the reference boot code leaves (see <<act-boot-sequence>>).
+. The M-mode boot, which sets up the trap handlers and initializes M-mode CSRs.  A DUT with standard M-mode uses the reference boot code.  A DUT with a custom M-mode defines `RVMODEL_BOOT_TO_MMODE` to replace the CSR initialization, and must leave the CSR state that the reference boot code leaves (see <<act-boot-sequence>>).  The boot code still sets up the trap handlers.
 
 Even if standard M-mode is not supported or RVMODEL_BOOT_TO_MMODE is defined, the boot code still attempts to turn on mstatus.FS/VS if float or vector is supported, because these are needed for unprivileged tests, even on an RV32I DUT that has no other M-mode features.
 
@@ -79,6 +79,16 @@ The RVMODEL DUT-Specific Macros rely on the capabilities of the SoC and/or testb
 
 The RVMODEL DUT-Specific Macros are given in <<t-rvmodel>>. The "Can Be Empty?" field indicates circumstances under which the macro can be empty. The Mode column indicates the privilege mode from which the macro can be called.  Unless its description says otherwise, a macro may clobber `a0`, `a1`, `a2`, and its register arguments, and must preserve all other registers, including `ra`. See <<tsbi-registers>>.
 
+[[rvmodel-dependencies]]
+`rvmodel_macros.h` must not depend on a particular test framework, so that the same file works with any framework that implements this interface.  It may use only:
+
+* its own definitions, including those in other files that the DUT provides with it, such as a header that the vendor generates from its UDB configuration;
+* the names in the riscv-opcodes `encoding.h`, such as `CSR_HSTATUS` and `MSTATUS_MPP`;
+* the `TSBI_` names of <<t-tsbi>>, including the function-like macros `TSBI_CSR_SET(csr)`, `TSBI_CSR_CLEAR(csr)`, `TSBI_CSR_WRITE(csr)` and `TSBI_CSR_READ(csr)`, which take a 12-bit CSR number;
+* macros that the compiler predefines, such as `__riscv_xlen`.
+
+The framework defines the `encoding.h` and `TSBI_` names before it includes `rvmodel_macros.h`.  A macro makes a T-SBI call by loading the operation into `a0` and executing `ecall`, for example `li a0, TSBI_CSR_READ(CSR_HSTATUS); ecall`.  It must not use `RVTEST_` names, helper macros of a framework such as ACT's `LI()`, or parameters from a framework's generated configuration such as ACT's `UDB_` names.  A value that the UDB configuration also states, such as the number of guest external interrupts, is written in `rvmodel_macros.h` or a file that the DUT provides with it.  Names in such a file must not collide with a framework's names, such as ACT's `UDB_` names, because the framework may define them too.
+
 [[t-rvmodel]]
 .RVMODEL DUT-Specific Macros
 [options=header]
@@ -87,7 +97,7 @@ The RVMODEL DUT-Specific Macros are given in <<t-rvmodel>>. The "Can Be Empty?" 
 |===
 |Macro|Description|Can be Empty?|Mode
 |RVMODEL_BOOT|Perform boot operations, such as turning on a phase-locked loop or DRAM controller or initializing custom state. Cannot clobber `x1`/`ra`, but any other registers may be trashed.|Empty or omitted if no boot operations are needed, or a separate DUT-specific executable is used for booting before loading and invoking the test ELF.| Machine
-|RVMODEL_BOOT_TO_MMODE|Replaces the reference M-mode boot (trap handler setup and M-mode CSR initialization) for a DUT with a custom M-mode that cannot run it. It must leave the trap handlers set up as the default does.|Omit for a standard M-mode, and for a DUT with no M-mode CSRs that leaves `STANDARD_SM_SUPPORTED` undefined. | Machine
+|RVMODEL_BOOT_TO_MMODE|Replaces the reference M-mode CSR initialization for a DUT with a custom M-mode that cannot run it. It must leave interrupts disabled. When `STANDARD_SM_SUPPORTED` is defined, the boot code installs the trap handlers after it.|Omit for a standard M-mode, and for a DUT with no M-mode CSRs that leaves `STANDARD_SM_SUPPORTED` undefined. | Machine
 |RVMODEL_HALT_PASS|Terminate test with a pass indication.  When the test is run in simulation, this should end the simulation.|No | Any
 |RVMODEL_HALT_FAIL|Terminate test with a fail indication.  When the test is run in simulation, this should end the simulation.|No | Any
 |RVMODEL_IO_INIT(_R1, _R2, _R3)|Initialization steps needed prior to writing to the console. _R1, _R2, and _R3 are temporary registers that may be trashed by the macro.|Empty or omitted if no I/O initialization is needed. | Machine
