@@ -297,7 +297,6 @@ The SBI is invoked with the `ecall` instruction.  The operation is passed in `a0
 |TSBI_SW|0x00c5a023|SW a2, 0(a1) - Store word to physical address in `a1` with machine-mode privileges.  Used to write memory-mapped I/O.
 |TSBI_SWP4|0x00c5a223|SW a2, 4(a1) - Store word to physical address in `a1`+4 with machine-mode privileges.  Used to write memory-mapped I/O.
 |TSBI_SD|0x00c5b023|SD a2, 0(a1) - Store doubleword to physical address in `a1` with machine-mode privileges.  Used to write memory-mapped I/O.  RV64 only
-|TSBI_SFENCE_VMA|0x12000073|SFENCE.VMA x0, x0 - Flushes the address-translation caches.  Used by a U-mode test that sets `satp` with TSBI_CSR_WRITE and cannot execute `sfence.vma` itself.  Requires S-mode.
 |===
 
 For example, an S-mode program can request setting `mstatus.TW` with a CSR_SET call corresponding to `csrrs x0, mstatus, a1` (`a0` = 0x3005a073) with `a1` containing a 1 in bit 21 (the `TW` bit) and all other bits 0. The ACT trap handler implements this using an instruction table. If a custom M-mode does not implement `mstatus.TW`, it must emulate the behavior in some other way. Similarly, S-mode can read `mip` to `a0` with a CSR_READ call corresponding to `csrrs a0, mip, x0` (`a0` = 0x34402573).
@@ -306,7 +305,7 @@ For example, an S-mode program can request setting `mstatus.TW` with a CSR_SET c
 [[tsbi-reserved]]
 ==== Reserved Operations
 
-Operations 0x00000001 to 0x00000005 are reserved for ACT's calls, which change privilege mode (see <<act-calls>>).  They are not T-SBI calls, and code outside ACT must not use them.  ACT's own tests use them, though: the reference boot code enters S-mode and U-mode with them, and when `STANDARD_SM_SUPPORTED` is defined, ACT's machine-mode tests and end-of-test code return to M-mode with them.  So a DUT that replaces the reference M-mode trap handler must also serve them to run ACT's tests.
+Operations 0x00000001 to 0x00000005 and 0x12000073 are reserved for ACT's calls (see <<act-calls>>).  They are not T-SBI calls, and code outside ACT must not use them.  ACT's own tests use the privilege-mode calls, though: the reference boot code enters S-mode and U-mode with them, and when `STANDARD_SM_SUPPORTED` is defined, ACT's machine-mode tests and end-of-test code return to M-mode with them.  So a DUT that replaces the reference M-mode trap handler must also serve the privilege-mode calls to run ACT's tests.
 
 TODO
 
