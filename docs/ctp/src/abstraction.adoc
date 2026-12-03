@@ -61,6 +61,58 @@ Even if standard M-mode is not supported or RVMODEL_BOOT_TO_MMODE is defined, th
 
 <<act-boot-sequence>> describes the rest of the reference boot code.
 
+[[tsee-handoff]]
+=== T-SEE Handoff to S-mode
+
+The _Test Supervisor Execution Environment_ (T-SEE) is the M-mode software that boots the hart and serves the T-SBI: its boot code and its M-mode trap handler. It contains no S-mode code. The _S-mode program_ is the software that the T-SEE hands control to. It owns S-mode from then on and reaches M-mode only through T-SBI calls. ACT's S-mode runtime and tests form one S-mode program (see <<act-tsee-mapping>>). A different test framework built on the T-SBI is another.
+
+This section applies to every T-SEE on a hart that implements S-mode, including a DUT-specific T-SEE that replaces the reference T-SEE. The S-mode program may rely on the state listed here, and on no other effect of the T-SEE.
+
+==== Entry
+
+* The S-mode program defines the global symbol `tsee_smode_entry_point`. The T-SEE transfers control there in S-mode, which is HS-mode when the H extension is implemented.
+* `satp` is 0 (Bare). When H is implemented, `hgatp` is also 0.
+* `sstatus.SIE` and `sie` are 0.
+* The integer, floating-point and vector registers are unspecified.
+
+==== M-mode State at Entry
+
+Each CSR below holds the listed value at entry, except for bits that are read-only and as noted below for `medeleg` and `mideleg`. The S-mode program can change some of these values later through T-SBI calls.
+
+[[t-tsee-handoff-csrs]]
+.M-mode State at Entry
+[options=header]
+[cols="1, 3, 1", options=header]
+|===
+|CSR|Value|When Implemented
+|`mstatus`|All fields 0, except: on RV64, SXL and UXL are 2 (64-bit); FS is 11 (Dirty) when F or Zfinx is implemented; VS is 11 (Dirty) when a vector extension is implemented. MPP and MPIE are as the return to S-mode leaves them.|Always
+|`medeleg`|`0xFCB5FF`: every exception except `ecall` from S-mode and M-mode and double trap.|Always
+|`mideleg`|`0x3666`: SSI, STI, SEI, VSSI, VSTI, VSEI, SGEI and LCOFI.|Always
+|`mie`, `mip`|0|Always
+|`mcounteren`|All ones|Always
+|`mcountinhibit`|0|If implemented
+|`mhpmevent3` to `mhpmevent31`|0|Always
+|`menvcfg`|CBIE = 11, CBCFE = 1 and CBZE = 1. All other fields 0, including STCE, PBMTE, ADUE, PMM, SSE, LPE and FIOM.|Sm1p12 or later
+|`mstateen0`|SE0, ENVCFG, CSRIND, AIA, IMSIC, CONTEXT, P1P13, SRMCFG, CTR, JVT and FCSR are 1. All other bits 0.|Smstateen
+|`mstateen1` to `mstateen3`|SE is 1. All other bits 0.|Smstateen
+|`mseccfg`|SSEED and USEED are 0.|Zkr
+|`stimecmp`|All ones, so that STI is not pending. S-mode cannot write `stimecmp` while `menvcfg.STCE` is 0.|Sstc
+|===
+
+On RV32, the high halves (`mstatush`, `menvcfgh`, `mstateen0h` to `mstateen3h`, and `stimecmph`) hold the corresponding bits of these values.
+
+For `medeleg` and `mideleg`, the requirement is the effect: each listed trap reaches the S-mode program. When a bit is read-only 0, or the T-SEE keeps it clear to check the trap first (see <<invisible-traps>>), the T-SEE forwards the trap to the S-mode program in software, as described in <<m-mode-dance>>.
+
+==== Memory
+
+S-mode and U-mode can read, write and execute all main memory. How the T-SEE grants this access, through PMP or otherwise, is not visible to the S-mode program, and the S-mode program must not depend on it. Tests that program PMP run in M-mode and take the PMP parameters from the UDB configuration.
+
+==== After Entry
+
+* The S-mode program owns all S-mode, HS-mode and VS-mode state, including `stvec`, `sscratch`, `vstvec`, `vsscratch`, `hedeleg` and `hideleg`, and initializes each such CSR that it uses. The T-SEE may write these CSRs during boot. After entry, it accesses them only to forward a trap or to serve a call.
+* The T-SEE serves T-SBI calls made with `ecall` from HS-mode. `medeleg` delegates `ecall` from U-mode and VS-mode, so a T-SBI call from U-mode, VS-mode or VU-mode traps to the S-mode program. The S-mode program serves the call or forwards it to the T-SEE with its own `ecall`.
+* The S-mode program ends a test with `RVMODEL_HALT_PASS` or `RVMODEL_HALT_FAIL`, which may be called from any mode.
+
 [[rvmodel-macros]]
 === RVMODEL DUT-Specific Macros
 
@@ -163,6 +215,7 @@ To skip a type of access fault, do not define `RVMODEL_ACCESS_FAULT_ADDRESS`, an
 [NOTE]
 If a macro needs machine mode privileges to perform its function but might be called from any mode, it must use T-SBI calls for the accesses that need them.  For example, if RVMODEL_IO_WRITE_STR needs machine mode to access a UART, it writes the UART with TSBI_SW or TSBI_SD to the UART's physical address.  A macro must not switch to M-mode with an ACT call such as RVTEST_GOTO_MMODE: ACT calls are not part of the T-SBI, so a T-SEE need not serve them, and a T-SBI store does the same job.
 
+[[m-mode-dance]]
 ==== The M-Mode Dance
 
 Because profiles such as RVA23 do not require portable M-mode, the test suites go through weird and wonderful gymnastics to avoid directly using M-mode for supervisor and user-level features. This is described further in the RVA23 Certification Requirements Document. Thus, tests are divided into machine and non-machine tests.
@@ -285,7 +338,7 @@ Standard macros are defined in `tests/env`.  DUT-specific macros are defined in 
 
 === Test Supervisor Binary Interface (T-SBI)
 
-The test must implement a custom _Test Supervisor Binary Interface_ (T-SBI) providing an abstraction layer to facilitate S and U-mode tests requesting services from a possibly custom M-mode. These services include testing ECALL to the execution environment and accessing CSRs.
+The test must implement a custom _Test Supervisor Binary Interface_ (T-SBI) providing an abstraction layer to facilitate S and U-mode tests requesting services from a possibly custom M-mode. These services include testing ECALL to the execution environment and accessing CSRs. <<tsee-handoff>> defines the modes that the T-SEE receives calls from.
 
 The ratified SBI compiles into a ~1MB OpenSBI firmware binary, which is unnecessarily large to load with every test.  Moreover, the SBI calling convention uses `a7` and `a6`, which are not available on RV32E.  Therefore, T-SBI is a lighter-weight implementation with a custom calling convention that is incompatible with the ratified SBI.
 

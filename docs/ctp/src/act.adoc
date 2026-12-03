@@ -31,17 +31,17 @@ CSR initialization includes
 * mhpmevent3...31/h = 0
 * mseccfg (disable features if supported)
 * mnstatus (disable resumable NMI fields if SMRNMI_SUPPORTED)
-* pmpaddr0/pmpcfg0 if PMP_ENTRIES > 0
+* pmpaddr0/pmpcfg0 = RWX access to all memory (TOR if supported, otherwise NAPOT) if PMP_ENTRIES > 0 and U is supported
 * turn off virtual memory and perform sfence.vma to synchronize MMU if SV32_SUPPORTED or SV39_SUPPORTED
 
 The boot process ends in M-mode if the BOOT_TO_MMODE symbol is defined in the test (for tests intended to run in machine mode), or if no lower privilege mode is supported.
 
-If the test is continuing to boot to a lower privilege mode, it next checks if `S_SUPPORTED` and, if so, calls `RVTEST_BOOT_TO_SMODE`. This initializes S-mode CSRs, and adjusts M-mode CSRs such as trap delegation and environment configuration. It then enters S-mode with `RVTEST_GOTO_SMODE`. A DUT with a nonstandard M-mode replaces the reference T-SEE rather than this routine.
+If the test is continuing to boot to a lower privilege mode, it next checks if `S_SUPPORTED` and, if so, calls `RVTEST_BOOT_TO_SMODE`. This initializes S-mode CSRs, and adjusts M-mode CSRs such as trap delegation and environment configuration. It then enters S-mode with `RVTEST_GOTO_SMODE`. A DUT with a nonstandard M-mode replaces the reference T-SEE rather than this routine, and its T-SEE must meet <<tsee-handoff>>.
 
 S-mode CSR initialization includes
 
 * medeleg = 0xFCB5FF (delegate all exceptions except for ecall from M and S mode, and double traps)
-* mideleg = 0x366 (delegate all user and supervisor-mode interrupts, including counter overflow)
+* mideleg = 0x3666 (delegate all supervisor-level interrupts, including guest external and counter overflow)
 * sstateen0 (enable unprivileged features if SSSTATEEN)
 * scounteren = all 1s (enable counter access from lower priv modes)
 * senvcfg (enable unpriv features)
@@ -51,6 +51,11 @@ The boot process ends in S-mode if the BOOT_TO_SMODE symbol is defined in the te
 If the test is not intended to run in S-mode, and U-mode is supported, `rvmodel_boot` calls `RVTEST_BOOT_TO_UMODE`, which switches to U-mode with `RVTEST_GOTO_UMODE`.
 
 Finally, `rvmodel_boot` clears the trap counter and runs `RVTEST_INIT_REGS`, which initializes the integer, floating-point and vector registers, then sets up the signature pointer and checks a canary if applicable. It then jumps to `rvtest_code_begin` to start the test.
+
+[[act-tsee-mapping]]
+=== The Reference T-SEE and ACT's S-mode Runtime
+
+In the reference implementation, the T-SEE is `RVTEST_BOOT_TO_MMODE`, the `medeleg` and `mideleg` writes in `RVTEST_BOOT_TO_SMODE`, and the M-mode trap handler. ACT's S-mode runtime is the rest: the S/HS-mode and VS-mode trap handlers, the S-mode CSR initialization in `RVTEST_BOOT_TO_SMODE`, `RVTEST_BOOT_TO_UMODE`, and `RVTEST_INIT_REGS`. The reference boot code installs the runtime's S-mode and VS-mode trap handlers from M-mode before entry.
 
 === Framework Files
 
@@ -84,7 +89,7 @@ ACT calls use the T-SBI calling convention and register usage (see <<tsbi-regist
 
 NOTE: RVTEST_SFENCE_VMA is an ACT call rather than a T-SBI call because an M-mode handler never needs to serve it. Code in S-mode or HS-mode executes `sfence.vma` directly. An `ecall` from U-mode, VS-mode or VU-mode reaches the ACT S/HS-mode handler, which executes the fence itself. If `medeleg` cannot delegate the `ecall`, a DUT-specific M-mode handler can forward it to S-mode like any other trap that is not a T-SBI call, so it does not need to implement the fence. The reference M-mode handler executes the fence itself in that case.
 
-NOTE: The ACT S/HS and VS-mode trap handlers implement the same calls, and the T-SBI calls.  Each trap handler performs the request if possible at the current privilege level, or else makes another `ecall` to pass the request up the privilege chain if necessary.  For example, RVTEST_GOTO_MMODE is always passed up the chain.  A CSR access to S-mode CSRs is handled by the S-mode handler, while a CSR access to M-mode received by the S-mode handler is passed up to the M-mode handler by an `ecall` with unchanged arguments.
+NOTE: The ACT S/HS and VS-mode trap handlers implement the same calls, and the T-SBI calls. These handlers belong to ACT's S-mode runtime, not the T-SEE (see <<tsee-handoff>>).  Each trap handler performs the request if possible at the current privilege level, or else makes another `ecall` to pass the request up the privilege chain if necessary.  For example, RVTEST_GOTO_MMODE is always passed up the chain.  A CSR access to S-mode CSRs is handled by the S-mode handler, while a CSR access to M-mode received by the S-mode handler is passed up to the M-mode handler by an `ecall` with unchanged arguments.
 
 === Call Macros
 
