@@ -28,8 +28,10 @@
 .macro RVTEST_BEGIN
   // Set text section for code begin
   .section .text.init
+  .global tsee_entry_point
   .global rvtest_entry_point
-  rvtest_entry_point:
+  tsee_entry_point:
+  rvtest_entry_point:                            // ACT's name for the image start; also accepted as ENTRY
 
   // Globally disable linker relaxation
   // The linker tries to simplify some code sequences (auipc + addi, jumps, etc.) by default.
