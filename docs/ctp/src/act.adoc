@@ -61,7 +61,7 @@ Some `RVTEST` macros check if corresponding `RVMODEL` macros are defined and inv
 [[act-calls]]
 === ACT Calls
 
-ACT's trap handlers serve an additional set of calls that change between privilege modes in a standard fashion.  This includes changing to M-mode.  The behavior in M-mode is only predictable if STANDARD_SM_SUPPORTED is true.
+ACT's trap handlers serve an additional set of calls. Most change between privilege modes in a standard fashion.  This includes changing to M-mode.  The behavior in M-mode is only predictable if STANDARD_SM_SUPPORTED is true.
 
 ACT calls use the T-SBI calling convention and register usage (see <<tsbi-registers>>), but they are not T-SBI calls.  The T-SBI reserves their operation codes (see <<tsbi-reserved>>).  Code outside ACT, including the RVMODEL macros, must not use them.
 
@@ -77,9 +77,12 @@ ACT calls use the T-SBI calling convention and register usage (see <<tsbi-regist
 |RVTEST_GOTO_UMODE|0x00000003|Switches to U-mode from any privilege mode.
 |RVTEST_GOTO_VSMODE|0x00000004|Switches to VS-mode from any privilege mode.
 |RVTEST_GOTO_VUMODE|0x00000005|Switches to VU-mode from any privilege mode.
+|RVTEST_SFENCE_VMA|0x12000073|Executes `sfence.vma x0, x0` in S/HS-mode for a U-mode caller, which cannot execute `sfence.vma` itself, for example after setting `satp` with TSBI_CSR_WRITE. For a VS-mode or VU-mode caller, it flushes the HS-mode translations, not the guest's VS-stage translations. A VU-mode test that changes `vsatp` must switch to VS-mode or HS-mode to flush its translations. Requires S-mode.
 |===
 
-`tests/env/tsbi.h` defines these operation codes as `TSBI_GOTO_MMODE` through `TSBI_GOTO_VUMODE`.
+`tests/env/tsbi.h` defines these operation codes as `TSBI_GOTO_MMODE` through `TSBI_GOTO_VUMODE` and `TSBI_SFENCE_VMA`.
+
+NOTE: RVTEST_SFENCE_VMA is an ACT call rather than a T-SBI call because an M-mode handler never needs to serve it. Code in S-mode or HS-mode executes `sfence.vma` directly. An `ecall` from U-mode, VS-mode or VU-mode reaches the ACT S/HS-mode handler, which executes the fence itself. If `medeleg` cannot delegate the `ecall`, a DUT-specific M-mode handler can forward it to S-mode like any other trap that is not a T-SBI call, so it does not need to implement the fence. The reference M-mode handler executes the fence itself in that case.
 
 NOTE: The ACT S/HS and VS-mode trap handlers implement the same calls, and the T-SBI calls.  Each trap handler performs the request if possible at the current privilege level, or else makes another `ecall` to pass the request up the privilege chain if necessary.  For example, RVTEST_GOTO_MMODE is always passed up the chain.  A CSR access to S-mode CSRs is handled by the S-mode handler, while a CSR access to M-mode received by the S-mode handler is passed up to the M-mode handler by an `ecall` with unchanged arguments.
 
