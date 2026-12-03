@@ -103,9 +103,15 @@ On RV32, the high halves (`mstatush`, `menvcfgh`, `mstateen0h` to `mstateen3h`, 
 
 For `medeleg` and `mideleg`, the requirement is the effect: each listed trap reaches the S-mode program. When a bit is read-only 0, or the T-SEE keeps it clear to check the trap first (see <<invisible-traps>>), the T-SEE forwards the trap to the S-mode program in software, as described in <<m-mode-dance>>.
 
+[[tsee-region]]
 ==== Memory
 
-S-mode and U-mode can read, write and execute all main memory. How the T-SEE grants this access, through PMP or otherwise, is not visible to the S-mode program, and the S-mode program must not depend on it. Tests that program PMP run in M-mode and take the PMP parameters from the UDB configuration.
+The T-SEE occupies the _T-SEE region_, from `TSEE_BASE` up to `TSEE_BASE + TSEE_SIZE`. The DUT configuration declares both values (see <<tsee-region-config>>). The region contains `tsee_entry_point` and all of the T-SEE's code and data, including the save areas of its trap handler.
+
+* The S-mode program must not read, write or execute the T-SEE region. The T-SEE may make the region inaccessible to S-mode and U-mode, for example with PMP.
+* S-mode and U-mode can read, write and execute all main memory outside the T-SEE region. How the T-SEE grants this access, through PMP or otherwise, is not visible to the S-mode program, and the S-mode program must not depend on it. Tests that program PMP run in M-mode and take the PMP parameters from the UDB configuration.
+* Outside its region, the T-SEE writes main memory only to serve a T-SBI call.
+* `RVMODEL_HALT_*` and `RVMODEL_IO_*` run in the caller's mode, so the memory and devices that they access, such as `tohost` or a UART, are outside the T-SEE region. When address translation is active, the S-mode program maps them with virtual address equal to physical address.
 
 ==== After Entry
 
@@ -319,6 +325,27 @@ On harts that support virtual memory, the test image must be placed where the vi
 * RV64: 0x4000_0000–0xBFFF_FFFF (1–3 GiB) and 0x2_0000_0000–0x3F_FFFF_FFFF (8–256 GiB).
 
 For some systems, this may involve configuring a non-default physical address and size for main memory.
+
+[[tsee-region-config]]
+=== T-SEE Region
+
+On harts that implement S-mode, the DUT configuration declares the T-SEE region of <<tsee-region>> in `test_config.yaml`, for example:
+
+[source,yaml]
+----
+tsee:
+  base: 0x80000000  # TSEE_BASE
+  size: 0x10000     # TSEE_SIZE
+----
+
+* `base` (`TSEE_BASE`): the start of the region. The region must contain `tsee_entry_point`, which is usually the reset address.
+* `size` (`TSEE_SIZE`): the size of the region in bytes. It is an upper bound on the T-SEE's code and data, not their actual size.
+
+Both values must be multiples of 4 KiB, so that the S-mode program can leave the region out of its page tables.
+
+ACT passes both values to the linker as the absolute symbols `TSEE_BASE` and `TSEE_SIZE` (`--defsym`). The linker script places all T-SEE sections inside the region and asserts that they fit. It places the S-mode program's sections outside the region. It does not define the two values itself.
+
+NOTE: The region is declared in `test_config.yaml`, not in the linker script, because it describes the platform and the T-SEE rather than ACT's section layout. Another test framework builds its own image with its own linker script, and it reads the region from the configuration without parsing a linker script. `TSEE_SIZE` is fixed in advance for two reasons. A test generator that randomizes addresses allocates memory before it links the test, so it must know which memory the T-SEE uses. And with a fixed region, the addresses of the S-mode program's code and data do not depend on the size of the T-SEE, so a DUT-specific T-SEE does not move test data relative to the reference build. The `.text.rvmodel` placement rule in <<linker-script>> exists for the same reason.
 
 === File Organization
 
