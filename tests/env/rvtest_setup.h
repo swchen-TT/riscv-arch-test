@@ -1227,14 +1227,34 @@
 /*********************************** end of RVTEST_SIG_SETUP *********************************/
 
 
+/************************************ RVTEST_BOOT_TRAP_PROLOGS *****************************/
+/**** Set up trap handlers for all modes                                                 ****/
+/*******************************************************************************************/
+// S and H-mode setup could be deferred to RVTEST_BOOT_TO_SMODE, but that is upsetting the linker
+// and there is no harm setting up all the trap handlers here
+.macro RVTEST_BOOT_TRAP_PROLOGS
+  RVTEST_TRAP_PROLOG M
+  #ifdef S_SUPPORTED
+    // Order matches INSTANTIATE_MODE_MACRO: M, S, V.
+    RVTEST_TRAP_PROLOG S
+    #ifdef H_SUPPORTED
+      RVTEST_TRAP_PROLOG V
+    #endif
+  #endif
+.endm
+
 /************************************ RVTEST_BOOT_TO_M_MODE ********************************/
 /**** Set up M-mode trap handler and initialize M-mode CSRs                             ****/
 /**** Can be overridden by DUT-specific RVMODEL_BOOT_TO_MMODE for custom M-mode         ****/
 /*******************************************************************************************/
 .macro RVTEST_BOOT_TO_MMODE
   #ifdef RVMODEL_BOOT_TO_MMODE
-    // Run custom RVMODEL flavor if the DUT provides it to override this default boot
+    // The DUT's RVMODEL_BOOT_TO_MMODE replaces the M-mode CSR initialization below. It must
+    // leave interrupts disabled. ACT still installs its own trap handlers afterward.
     RVMODEL_BOOT_TO_MMODE
+    #ifdef STANDARD_SM_SUPPORTED
+      RVTEST_BOOT_TRAP_PROLOGS
+    #endif
   #else
     rvtest_boot_to_mmode:
     // Default implementation assumes standard M-mode or no M-mode registers
@@ -1253,17 +1273,7 @@
         csrw medeleg, zero  // don't delegate exceptions (until S-mode handler is set up)
       #endif
 
-      // Set up trap handlers for all modes
-      // S and H-mode setup could be deferred to RVTEST_BOOT_TO_SMODE, but that is upsetting the linker
-      // and there is no harm setting up all the trap handlers here
-      RVTEST_TRAP_PROLOG M
-      #ifdef S_SUPPORTED
-        // Order matches INSTANTIATE_MODE_MACRO: M, S, V.
-        RVTEST_TRAP_PROLOG S
-        #ifdef H_SUPPORTED
-          RVTEST_TRAP_PROLOG V
-        #endif
-      #endif
+      RVTEST_BOOT_TRAP_PROLOGS
 
       // Initialize trap CSRs to known values. This follows the prologs so that an
       // unimplemented CSR traps to the M-mode handler instead of an uninitialized mtvec.
