@@ -22,12 +22,12 @@
 # initializing custom state.
 // RVMODEL_BOOT is defined with the interrupt controllers below
 
-// Custom RVMODEL_BOOT_TO_MMODE overrides default RVTEST_BOOT_TO_MMODE
-// if defined.  For most DUTs, the default should work and this macro
+// Custom RVMODEL_BOOT_TO_MMODE replaces the reference M-mode CSR
+// initialization if defined.  For most DUTs, the default should work and this macro
 // should not be defined.  If the DUT has no standard M-mode CSRs, do not
 // define STANDARD_SM_SUPPORTED.  If a nonconforming
-// M-mode is implemented, define this macro to set up the necessary
-// state in a fashion similar to RVTEST_BOOT_TO_MMODE.
+// M-mode is implemented, define this macro to initialize the M-mode CSRs
+// that the DUT implements.  The framework still installs its trap handlers.
 //#define RVMODEL_BOOT_TO_MMODE
 
 ##### TERMINATION #####
@@ -156,7 +156,7 @@
   csrw mtopei, zero;
 
 #define RVMODEL_CLR_MEXT_INT(_R1, _R2) \
-  RVTEST_TSBI_CSR_WRITE(CSR_MTOPEI, 0)
+  li a1, 0; li a0, TSBI_CSR_WRITE(CSR_MTOPEI); ecall
 
 /* Supervisor external interrupts use the software-writable mip.SEIP, the default when RVMODEL_SET/CLR_SEXT_INT
  * are left undefined. */
@@ -167,17 +167,17 @@
  * takes its operands in a1 and a2 and returns in a0; the framework passes _GEI, _R1 and _R2 in a0, a1 and a2. */
 #define RVMODEL_SET_GUEST_EXT_INT_M(_GEI, _R1, _R2) \
   slli _R2, _GEI, 12;                              \
-  LI(_R1, IMSIC_S_FILE);                           \
+  li _R1, IMSIC_S_FILE;                            \
   add _R2, _R2, _R1;                               \
   li _R1, IMSIC_EIID;                              \
   sw _R1, 0(_R2);
 
 #define RVMODEL_SET_GUEST_EXT_INT(_GEI, _R1, _R2) \
-  slli a1, _GEI, 12;                             \
-  LI(a2, IMSIC_S_FILE);                          \
-  add a1, a1, a2;                                \
-  li a2, IMSIC_EIID;                             \
-  RVTEST_TSBI_SW /* sw a2, 0(a1) */
+  slli a1, _GEI, 12;                              \
+  li a2, IMSIC_S_FILE;                            \
+  add a1, a1, a2;                                 \
+  li a2, IMSIC_EIID;                              \
+  li a0, TSBI_SW; ecall /* sw a2, 0(a1) */
 
 #define RVMODEL_CLR_GUEST_EXT_INT_M(_GEI, _R1, _R2) \
   csrr _R1, hstatus;                               \
@@ -188,17 +188,17 @@
   csrw vstopei, zero;                              \
   csrw hstatus, _R1;
 
-#define RVMODEL_CLR_GUEST_EXT_INT(_GEI, _R1, _R2) \
-  slli a2, _GEI, 12;                 /* a2 = _GEI in the VGEIN field */      \
-  RVTEST_TSBI_CSR_READ(CSR_HSTATUS); /* a0 = hstatus */                      \
-  li a1, ~HSTATUS_VGEIN;                                                     \
-  and a1, a0, a1;                                                            \
-  or a1, a1, a2;                     /* a1 = hstatus with VGEIN = _GEI */    \
-  mv a2, a0;                         /* a2 = hstatus to restore */           \
-  RVTEST_TSBI_CSR_WRITE_A1(CSR_HSTATUS);                                     \
-  RVTEST_TSBI_CSR_WRITE(CSR_VSTOPEI, 0);                                     \
-  mv a1, a2;                                                                 \
-  RVTEST_TSBI_CSR_WRITE_A1(CSR_HSTATUS)
+#define RVMODEL_CLR_GUEST_EXT_INT(_GEI, _R1, _R2)                         \
+  slli a2, _GEI, 12;                 /* a2 = _GEI in the VGEIN field */   \
+  li a0, TSBI_CSR_READ(CSR_HSTATUS); ecall; /* a0 = hstatus */            \
+  li a1, ~HSTATUS_VGEIN;                                                  \
+  and a1, a0, a1;                                                         \
+  or a1, a1, a2;                     /* a1 = hstatus with VGEIN = _GEI */ \
+  mv a2, a0;                         /* a2 = hstatus to restore */        \
+  li a0, TSBI_CSR_WRITE(CSR_HSTATUS); ecall;                              \
+  li a1, 0; li a0, TSBI_CSR_WRITE(CSR_VSTOPEI); ecall;                    \
+  mv a1, a2;                                                              \
+  li a0, TSBI_CSR_WRITE(CSR_HSTATUS); ecall
 
 ##### Sscofpmf ######
 // No event code counts yet: spike does not increment HPM counters
