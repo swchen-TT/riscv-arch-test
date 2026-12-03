@@ -49,7 +49,7 @@ A DUT with no CSRs at all, such as an RV32I microcontroller, still declares `Sm`
 [[boot-sequence]]
 === Boot Sequence
 
-The user is responsible for loading the test ELF onto the DUT and jumping to `rvtest_entry_point`.  The user may optionally run some other firmware or custom boot loader that performs DUT-specific initialization before loading the test ELF.
+The user is responsible for loading the test ELF onto the DUT and jumping to `tsee_entry_point`.  The user may optionally run some other firmware or custom boot loader that performs DUT-specific initialization before loading the test ELF.
 
 The boot code then calls these DUT-specific steps, in order:
 
@@ -231,7 +231,7 @@ For a complex SoC, the macro may need to perform initialization steps such as tu
 
 At the end of RVMODEL_BOOT, the system should be in standard machine mode, with XLEN and endianness for each lower privilege mode set to the same value as in machine mode (MXLEN = SXLEN = UXLEN = HSXLEN = VSXLEN and MBE = SBE = UBE = VSBE).
 
-Alternatively, the DUT might run a separate proprietary bootloader executable file that initializes the system, then loads the test ELF and jumps to `rvtest_entry_point`. Or the DUT could modify link.ld to link proprietary bootloader code into the test ELF and jump to `rvtest_entry_point`. In these cases, RVMODEL_BOOT can be empty.
+Alternatively, the DUT might run a separate proprietary bootloader executable file that initializes the system, then loads the test ELF and jumps to `tsee_entry_point`. Or the DUT could modify link.ld to link proprietary bootloader code into the test ELF and jump to `tsee_entry_point`. In these cases, RVMODEL_BOOT can be empty.
 
 ==== RVMODEL Macros for Spike and Sail
 
@@ -256,9 +256,9 @@ If you have a complex DUT, you presumably have a team of sophisticated verificat
 [[linker-script]]
 === Linker Script
 
-Each DUT needs a `link.ld` in its configuration directory, tailored to its memory map. Start from a current sample, such as https://github.com/riscv/riscv-arch-test/blob/act4/config/spike/spike-rv64-max/link.ld[spike-rv64-max/link.ld]. Set `RAM_ORIGIN` and `RAM_LENGTH` to describe the available RAM, `TEST_BASE` to the test entry address, and `NUM_HARTS` to the hart count. Keep the RAM region consistent with `memory.regions` in `sail.json`. For a simple DUT, `TEST_BASE` is its reset address; a separate bootloader can instead load the ELF and jump to `rvtest_entry_point`.
+Each DUT needs a `link.ld` in its configuration directory, tailored to its memory map. Start from a current sample, such as https://github.com/riscv/riscv-arch-test/blob/act4/config/spike/spike-rv64-max/link.ld[spike-rv64-max/link.ld]. Set `RAM_ORIGIN` and `RAM_LENGTH` to describe the available RAM, `TEST_BASE` to the test entry address, and `NUM_HARTS` to the hart count. Keep the RAM region consistent with `memory.regions` in `sail.json`. For a simple DUT, `TEST_BASE` is its reset address; a separate bootloader can instead load the ELF and jump to `tsee_entry_point`.
 
-The script declares `ENTRY(rvtest_entry_point)` and places `.text.init` at `TEST_BASE`, followed by `.text.rvtest`, `.rodata`, `.data`, `.bss`, the stack region, and `.text.rvmodel`. C startup requires the symbols `__bss_start`, `__bss_end`, `__stack_top`, `__stack_size`, and `__num_harts`. It clears `.bss` and assigns each hart a stack before calling `main`. The sample scripts reserve `__stack_size * __num_harts` bytes and default to `STACK_SIZE = 0x20000` bytes per hart. They use `PROVIDE(__stack_size = STACK_SIZE)` so the framework can reduce the allocation to 128 bytes for assembly tests. Preserve the sample's section alignment and RAM-bound checks. See https://github.com/riscv/riscv-arch-test/blob/act4/docs/memory_map.md[Test Memory Map] for the complete layout.
+The script declares `ENTRY(tsee_entry_point)`.  `rvtest_entry_point` names the same address, so older linker scripts that use it as the `ENTRY` still work.  The script places `.text.init` at `TEST_BASE`, followed by `.text.rvtest`, `.rodata`, `.data`, `.bss`, the stack region, and `.text.rvmodel`. C startup requires the symbols `__bss_start`, `__bss_end`, `__stack_top`, `__stack_size`, and `__num_harts`. It clears `.bss` and assigns each hart a stack before calling `main`. The sample scripts reserve `__stack_size * __num_harts` bytes and default to `STACK_SIZE = 0x20000` bytes per hart. They use `PROVIDE(__stack_size = STACK_SIZE)` so the framework can reduce the allocation to 128 bytes for assembly tests. Preserve the sample's section alignment and RAM-bound checks. See https://github.com/riscv/riscv-arch-test/blob/act4/docs/memory_map.md[Test Memory Map] for the complete layout.
 
 The `.text.rvmodel` section contains DUT-specific (`RVMODEL`) code and **must** be placed after the `.data` section.  This ensures that variable-size model-specific macro expansions (which may differ between the DUT build and the reference-model build) do not affect the addresses of test data symbols such as `scratch` and `begin_signature`, preventing signature mismatches.
 

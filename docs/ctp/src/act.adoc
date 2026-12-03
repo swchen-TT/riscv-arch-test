@@ -14,7 +14,7 @@ Tests for M-mode or S-mode features define BOOT_TO_MMODE or BOOT_TO_SMODE, respe
 
 This section describes the boot code in `tests/env/rvtest_setup.h`. <<boot-sequence>> lists the steps that a DUT provides.
 
-The test ELF begins with the `RVTEST_BEGIN` macro, which defines `rvtest_entry_point` (at an address specified in the link.ld file), and jumps to `rvmodel_boot`.
+The test ELF begins with the `RVTEST_BEGIN` macro, which defines `tsee_entry_point` (at an address specified in the link.ld file) and its alias `rvtest_entry_point`, and jumps to `rvmodel_boot`.
 
 `rvmodel_boot` calls `RVMODEL_BOOT` and then `RVMODEL_IO_INIT`.
 
