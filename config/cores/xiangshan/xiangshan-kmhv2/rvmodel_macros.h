@@ -168,23 +168,23 @@
   csrw vsiselect, _GEI                       ;\
   csrw hstatus, _R1                          ;
 
-#define XS_GUEST_EIP0(_TSBI_OP, _GEI)                              \
-  slli a2, _GEI, 12        /* a2 = _GEI in the VGEIN field */     ;\
-  RVTEST_TSBI_CSR_READ(CSR_HSTATUS)  /* a0 = hstatus */           ;\
-  li a1, ~HSTATUS_VGEIN                                           ;\
-  and a1, a0, a1                                                  ;\
-  or a1, a1, a2            /* a1 = hstatus with VGEIN = _GEI */   ;\
-  mv a2, a0                /* a2 = hstatus to restore */          ;\
-  RVTEST_TSBI_CSR_WRITE_A1(CSR_HSTATUS)                           ;\
-  RVTEST_TSBI_CSR_WRITE(CSR_VSISELECT, XS_IMSIC_EIP0)             ;\
-  _TSBI_OP(CSR_VSIREG, 1 << XS_IMSIC_EIID)                        ;\
-  mv a1, a2                                                       ;\
-  RVTEST_TSBI_CSR_WRITE_A1(CSR_HSTATUS)                           ;
+#define XS_GUEST_EIP0(_TSBI_OP, _GEI)                                                                      \
+  slli a2, _GEI, 12                                                  /* a2 = _GEI in the VGEIN field */   ;\
+  li a0, TSBI_CSR_READ(CSR_HSTATUS); ecall                           /* a0 = hstatus */                   ;\
+  li a1, ~HSTATUS_VGEIN                                                                                   ;\
+  and a1, a0, a1                                                                                          ;\
+  or a1, a1, a2                                                      /* a1 = hstatus with VGEIN = _GEI */ ;\
+  mv a2, a0                                                          /* a2 = hstatus to restore */        ;\
+  li a0, TSBI_CSR_WRITE(CSR_HSTATUS); ecall                                                               ;\
+  li a1, XS_IMSIC_EIP0; li a0, TSBI_CSR_WRITE(CSR_VSISELECT); ecall                                       ;\
+  li a1, 1 << XS_IMSIC_EIID; li a0, _TSBI_OP(CSR_VSIREG); ecall                                           ;\
+  mv a1, a2                                                                                               ;\
+  li a0, TSBI_CSR_WRITE(CSR_HSTATUS); ecall                                                               ;
 
 #define RVMODEL_SET_GUEST_EXT_INT_M(_GEI, _R1, _R2) XS_GUEST_EIP0_M(csrs, _GEI, _R1, _R2)
 #define RVMODEL_CLR_GUEST_EXT_INT_M(_GEI, _R1, _R2) XS_GUEST_EIP0_M(csrc, _GEI, _R1, _R2)
-#define RVMODEL_SET_GUEST_EXT_INT(_GEI, _R1, _R2)   XS_GUEST_EIP0(RVTEST_TSBI_CSR_SET, _GEI)
-#define RVMODEL_CLR_GUEST_EXT_INT(_GEI, _R1, _R2)   XS_GUEST_EIP0(RVTEST_TSBI_CSR_CLEAR, _GEI)
+#define RVMODEL_SET_GUEST_EXT_INT(_GEI, _R1, _R2)   XS_GUEST_EIP0(TSBI_CSR_SET, _GEI)
+#define RVMODEL_CLR_GUEST_EXT_INT(_GEI, _R1, _R2)   XS_GUEST_EIP0(TSBI_CSR_CLEAR, _GEI)
 
 ##### Sscofpmf #####
 

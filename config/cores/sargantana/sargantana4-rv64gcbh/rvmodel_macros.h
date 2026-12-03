@@ -26,9 +26,9 @@
         .popsection;
 
 // Sargantana implements a conforming M-mode: mstatus/mtvec/mepc/mcause/mtval/mie/mip
-// and the delegation registers are all present, so ACT's standard trap prologs and
-// M-mode CSR initialization apply.  Without this, RVTEST_BOOT_TO_MMODE skips
-// RVTEST_TRAP_PROLOG and mtvec is never written (tests/env/rvtest_setup.h:941).
+// and the delegation registers are all present, so the reference trap handler setup and
+// M-mode CSR initialization apply.  Without this, the reference boot skips trap handler
+// setup and mtvec is never written.
 #define STANDARD_SM_SUPPORTED
 
 // STARTUP //

@@ -97,13 +97,17 @@
 
 /* Whisper's IMSIC (whisper.json "imsic") serves only the guest external interrupts; the APLIC above delivers MEXT
  * and SEXT directly. The M-level interrupt file is at IMSIC_M_FILE and the S-level file at IMSIC_S_FILE, followed
- * by one guest interrupt file per 4 KiB page; GEILEN is guest_interrupt_count in whisper.json, which
- * UDB_NUM_EXTERNAL_GUEST_INTERRUPTS matches. Writing an interrupt identity to a file's seteipnum_le register
+ * by one guest interrupt file per 4 KiB page. IMSIC_GEILEN must match guest_interrupt_count in whisper.json
+ * (31 for RV32, 63 for RV64), and NUM_EXTERNAL_GUEST_INTERRUPTS in the UDB config. Writing an interrupt identity to a file's seteipnum_le register
  * (offset 0) makes it pending. The macros below use identity IMSIC_EIID, which RVMODEL_BOOT enables in every guest
  * file. */
 #define IMSIC_M_FILE           0x24000000
 #define IMSIC_S_FILE           0x28000000
-#define IMSIC_GEILEN           UDB_NUM_EXTERNAL_GUEST_INTERRUPTS
+#if __riscv_xlen == 32
+  #define IMSIC_GEILEN         31
+#else
+  #define IMSIC_GEILEN         63
+#endif
 #define IMSIC_EIID             1
 #define IMSIC_EIDELIVERY       0x70  /* indirect register numbers, AIA section 3.8 */
 #define IMSIC_EITHRESHOLD      0x72
@@ -147,17 +151,17 @@
  * takes its operands in a1 and a2 and returns in a0; the framework passes _GEI, _R1 and _R2 in a0, a1 and a2. */
 #define RVMODEL_SET_GUEST_EXT_INT_M(_GEI, _R1, _R2) \
   slli _R2, _GEI, 12;                              \
-  LI(_R1, IMSIC_S_FILE);                           \
+  li _R1, IMSIC_S_FILE;                            \
   add _R2, _R2, _R1;                               \
   li _R1, IMSIC_EIID;                              \
   sw _R1, 0(_R2);
 
 #define RVMODEL_SET_GUEST_EXT_INT(_GEI, _R1, _R2) \
-  slli a1, _GEI, 12;                             \
-  LI(a2, IMSIC_S_FILE);                          \
-  add a1, a1, a2;                                \
-  li a2, IMSIC_EIID;                             \
-  RVTEST_TSBI_SW /* sw a2, 0(a1) */
+  slli a1, _GEI, 12;                              \
+  li a2, IMSIC_S_FILE;                            \
+  add a1, a1, a2;                                 \
+  li a2, IMSIC_EIID;                              \
+  li a0, TSBI_SW; ecall /* sw a2, 0(a1) */
 
 #define RVMODEL_CLR_GUEST_EXT_INT_M(_GEI, _R1, _R2) \
   csrr _R1, hstatus;                               \
@@ -168,25 +172,25 @@
   csrw vstopei, zero;                              \
   csrw hstatus, _R1;
 
-#define RVMODEL_CLR_GUEST_EXT_INT(_GEI, _R1, _R2) \
-  slli a2, _GEI, 12;                 /* a2 = _GEI in the VGEIN field */      \
-  RVTEST_TSBI_CSR_READ(CSR_HSTATUS); /* a0 = hstatus */                      \
-  li a1, ~HSTATUS_VGEIN;                                                     \
-  and a1, a0, a1;                                                            \
-  or a1, a1, a2;                     /* a1 = hstatus with VGEIN = _GEI */    \
-  mv a2, a0;                         /* a2 = hstatus to restore */           \
-  RVTEST_TSBI_CSR_WRITE_A1(CSR_HSTATUS);                                     \
-  RVTEST_TSBI_CSR_WRITE(CSR_VSTOPEI, 0);                                     \
-  mv a1, a2;                                                                 \
-  RVTEST_TSBI_CSR_WRITE_A1(CSR_HSTATUS)
+#define RVMODEL_CLR_GUEST_EXT_INT(_GEI, _R1, _R2)                         \
+  slli a2, _GEI, 12;                 /* a2 = _GEI in the VGEIN field */   \
+  li a0, TSBI_CSR_READ(CSR_HSTATUS); ecall; /* a0 = hstatus */            \
+  li a1, ~HSTATUS_VGEIN;                                                  \
+  and a1, a0, a1;                                                         \
+  or a1, a1, a2;                     /* a1 = hstatus with VGEIN = _GEI */ \
+  mv a2, a0;                         /* a2 = hstatus to restore */        \
+  li a0, TSBI_CSR_WRITE(CSR_HSTATUS); ecall;                              \
+  li a1, 0; li a0, TSBI_CSR_WRITE(CSR_VSTOPEI); ecall;                    \
+  mv a1, a2;                                                              \
+  li a0, TSBI_CSR_WRITE(CSR_HSTATUS); ecall
 
 
-// Custom RVMODEL_BOOT_TO_MMODE overrides default RVTEST_BOOT_TO_MMODE
-// if defined.  For most DUTs, the default should work and this macro
+// Custom RVMODEL_BOOT_TO_MMODE replaces the reference M-mode CSR
+// initialization if defined.  For most DUTs, the default should work and this macro
 // should not be defined.  If the DUT has no standard M-mode CSRs, do not
 // define STANDARD_SM_SUPPORTED.  If a nonconforming
-// M-mode is implemented, define this macro to set up the necessary
-// state in a fashion similar to RVTEST_BOOT_TO_MMODE.
+// M-mode is implemented, define this macro to initialize the M-mode CSRs
+// that the DUT implements.  The framework still installs its trap handlers.
 //#define RVMODEL_BOOT_TO_MMODE
 
 ##### TERMINATION #####

@@ -70,6 +70,7 @@
 ## Configurations And CI
 
 - `test_config.yaml` references the UDB configuration, linker script, DUT include directory, compiler, and reference model. Paths are relative to `test_config.yaml`.
+- `rvmodel_macros.h` must work with any test framework. Use only its own definitions, `encoding.h` names, and the `TSBI_*` names from `tests/env/tsbi.h`. Do not use `RVTEST_*` or `rvtest_*` names, `LI()`, or `UDB_*` parameters. The `rvmodel-framework-neutral` hook enforces this.
 - Audit every field copied from another DUT. The UDB configuration, `sail.json`, linker script, and DUT behavior must agree. For example, mismatched `mtvec` modes or alignment can break trap-handler setup.
 - Keep `.text.rvmodel` after `.data` in linker scripts. Otherwise, DUT and reference-model ELFs can assign different addresses to test data. If the ELF base changes, update the memory map in `sail.json`.
 - `run_cmd.txt` contains one command. `run_tests.py` appends the ELF path. Use `{debug:...}` for debug-only arguments, `__TRACEFILE__` for a separate trace, and `__SUMMARYFILE__` for redirected console summaries.

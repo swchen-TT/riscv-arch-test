@@ -135,3 +135,13 @@ repos:
         language: script
         entry: .github/scripts/check-align-directive.sh
         files: \.(S|s|h|py)$
+
+  # DUT rvmodel_macros.h files must not depend on ACT internals, so that they work with any
+  # test framework (see the RVMODEL section of the CTP abstraction-layer chapter).
+  - repo: local
+    hooks:
+      - id: rvmodel-framework-neutral
+        name: rvmodel_macros.h uses no ACT internals
+        language: pygrep
+        entry: '\b(RVTEST_|rvtest_|UDB_)|\bLI\('
+        files: (^|/)rvmodel_macros\.h$
