@@ -7,6 +7,7 @@
 #include "derived_config.h"
 #include "encoding.h"
 #include "tsbi.h"
+#include "rvtest_tsbi.h"
 #ifdef ENABLE_EXPERIMENTAL_EXTENSIONS
   #include "rvtest_experimental.h"
 #endif
