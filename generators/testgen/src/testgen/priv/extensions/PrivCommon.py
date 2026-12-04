@@ -12,7 +12,7 @@ from collections.abc import Callable
 
 from testgen.asm.csr import gen_csr_read_sigupd, gen_csr_read_sigupd_in_mode, gen_csr_write_sigupd
 from testgen.asm.helpers import comment_banner, gated, write_sigupd
-from testgen.asm.tsbi import tsbi_call, tsbi_call_or_direct
+from testgen.asm.tsbi import ecall_test, tsbi_call, tsbi_call_or_direct
 from testgen.constants import INDENT, STANDARD_INTERRUPT_BITS
 from testgen.data.state import TestData
 from testgen.data.test_chunk import TestChunk
@@ -623,7 +623,7 @@ def priv_inst_trap_tests(
     lines = [
         comment_banner(coverpoint, description),
         test_data.add_testcase("ecall", coverpoint, covergroup),
-        "RVTEST_TSBI_ECALL_TEST  # ecall to the execution environment, recorded in the trap signature",
+        *ecall_test(test_data),
     ]
     for name in instrs:
         instr = f"{name}    # test {name} instruction"
