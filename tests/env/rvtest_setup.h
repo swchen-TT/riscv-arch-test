@@ -26,12 +26,20 @@
 /**** - defines rvtest_code_begin global label                                          ****/
 /*******************************************************************************************/
 .macro RVTEST_BEGIN
+#ifdef RVTEST_TSEE_SPLIT
+  // tsee.S provides tsee_entry_point and boots the hart. This test starts at
+  // tsee_smode_entry_point (see rvmodel_boot), in S-mode.
+  .section .text.rvtest
+  .global rvtest_entry_point
+  rvtest_entry_point:                            // ACT's image start
+#else
   // Set text section for code begin
   .section .text.init
   .global tsee_entry_point
   .global rvtest_entry_point
   tsee_entry_point:
   rvtest_entry_point:                            // ACT's name for the image start; also accepted as ENTRY
+#endif
 
   // Globally disable linker relaxation
   // The linker tries to simplify some code sequences (auipc + addi, jumps, etc.) by default.
@@ -46,10 +54,12 @@
   .option push
   .option norvc
 
+#ifndef RVTEST_TSEE_SPLIT
   // Include model specific boot code
   // potentially long call to code after the data segment.
   LA(ra, rvmodel_boot)
   jalr ra
+#endif
 
   // Create new section so that .{b/p2}align directives in the test code don't affect the
   // entry point address. The assembler increases a section's overall alignment to
@@ -269,7 +279,9 @@
         #endif
         RVTEST_TRAP_EPILOG S          // actual s-mode prolog/epilog/handler code
       #endif
-      RVTEST_TRAP_EPILOG M            // actual m-mode prolog/epilog/handler code
+      #ifndef RVTEST_TSEE_SPLIT         // with tsee.S, the M-mode handler is the T-SEE's
+        RVTEST_TRAP_EPILOG M          // actual m-mode prolog/epilog/handler code
+      #endif
       LA(T1, rvtest_trap_prolog_error)
       LREG T1, 0(T1)
       bnez T1, rvtest_trap_setup_failed
@@ -332,7 +344,15 @@
   // labels) are defined by RVTEST_TRAP_EPILOG, so the handler that references
   // them must only be emitted when the epilog is also emitted.
   #ifdef STANDARD_SM_SUPPORTED
-    INSTANTIATE_MODE_MACRO RVTEST_TRAP_HANDLER
+    #ifdef RVTEST_TSEE_SPLIT
+      // tsee.S has the M-mode handler. This test has the S/HS-mode and VS-mode handlers.
+      RVTEST_TRAP_HANDLER S
+      #ifdef H_SUPPORTED
+        RVTEST_TRAP_HANDLER V
+      #endif
+    #else
+      INSTANTIATE_MODE_MACRO RVTEST_TRAP_HANDLER
+    #endif
     // Fast illegal-instruction handler for high-trap-volume suites (Ssstrict).
     // The prolog installs it in mtvec/stvec instead of the standard trampolines.
     #ifdef RVTEST_USE_FAST_TRAP_HANDLER
@@ -352,13 +372,19 @@
   .pushsection .text.rvmodel,"ax",@progbits
 
   // Instantiate invisible trap handler if required
-  #ifdef STANDARD_SM_SUPPORTED
+  #if defined(STANDARD_SM_SUPPORTED) && !defined(RVTEST_TSEE_SPLIT)  // with tsee.S, the T-SEE's
     #ifdef RVTEST_INVISIBLE_TRAP_HANDLER
       RVTEST_INVISIBLE_TRAP_HANDLER_CODE
     #endif
   #endif
 
   // Model specific boot code
+  #ifdef RVTEST_TSEE_SPLIT
+  // tsee.S has booted the hart and set up M-mode. It enters here in S-mode (HS-mode with
+  // H), with satp = 0. ACT's S-mode runtime sets up the rest.
+  .global tsee_smode_entry_point
+  tsee_smode_entry_point:
+  #else
   rvmodel_boot:
     #ifdef RVMODEL_BOOT
       RVMODEL_BOOT
@@ -366,6 +392,7 @@
     #ifdef RVMODEL_IO_INIT
       RVMODEL_IO_INIT(T1, T2, T3)
     #endif
+  #endif
 
     #ifdef S_SUPPORTED
       rvtest_identity_map:
@@ -403,6 +430,22 @@
     #endif
 
     // Boot to the lowest supported privilege mode unless a test requests M-mode or S-mode.
+  #ifdef RVTEST_TSEE_SPLIT
+    // ACT's S-mode and VS-mode trap handlers and S-mode CSRs
+    RVTEST_TRAP_PROLOG S
+    #ifdef H_SUPPORTED
+      RVTEST_TRAP_PROLOG V
+    #endif
+    RVTEST_SMODE_CSR_INIT
+    LA(T1, rvtest_current_mode)
+    li T2, 1                      // S-mode, as GOTO_SMODE records it
+    SREG T2, 0(T1)
+    #ifndef BOOT_TO_SMODE
+      #ifdef U_SUPPORTED
+        RVTEST_BOOT_TO_UMODE
+      #endif
+    #endif
+  #else
     RVTEST_BOOT_TO_MMODE
     // The BOOT_TO_MMODE symbol will be defined in any tests that should run in M-mode.
     // Otherwise continue to a lower privilege mode (if one exists) depending on the type of test
@@ -418,6 +461,7 @@
         #endif
       #endif
     #endif
+  #endif
 
     // Clear the global trap counter at the end of boot code
     LA (T1, rvtest_trap_count)
@@ -1146,6 +1190,7 @@
 
   // Target of the last T-SBI mode change: 0 for M-mode, nonzero for lower modes.
   .p2align 3
+  .global rvtest_current_mode     // also written by the T-SEE's GOTO calls
   rvtest_current_mode:
     .dword 0
 
@@ -1156,6 +1201,11 @@
   // Mtrampoline (and sibling labels) which are only defined when RVTEST_TRAP_HANDLER
   // is instantiated.
   #ifdef STANDARD_SM_SUPPORTED
+  // rvtest_trap_areas marks ACT's M, S/HS and VS save areas, which are contiguous. With
+  // tsee.S, the M-mode area holds only the shared trap-signature pointer and the code
+  // and data layout that the S/HS-mode and VS-mode handlers and ACT's GOTO calls read.
+  .global rvtest_trap_areas
+  rvtest_trap_areas:
   INSTANTIATE_MODE_MACRO RVTEST_TRAP_SAVEAREA
   #endif
 
@@ -1263,8 +1313,10 @@
 
   // Model specific data region (tohost/fromhost, etc). Defined in rvmodel_macros.h.
   // Placed after the signature so variable-size DUT data does not affect any
-  // test-visible symbol addresses.
+  // test-visible symbol addresses. With tsee.S, the T-SEE defines it.
+  #ifndef RVTEST_TSEE_SPLIT
   RVMODEL_DATA_SECTION
+  #endif
 .endm
 /*********************************** end of RVTEST_SIG_SETUP *********************************/
 
@@ -1276,7 +1328,9 @@
 // and there is no harm setting up all the trap handlers here
 .macro RVTEST_BOOT_TRAP_PROLOGS
   RVTEST_TRAP_PROLOG M
-  #ifdef S_SUPPORTED
+  // The T-SEE installs only its own handler. ACT installs the S/HS-mode and VS-mode
+  // handlers from S-mode, at tsee_smode_entry_point.
+  #if defined(S_SUPPORTED) && !defined(RVTEST_TSEE_BUILD)
     // Order matches INSTANTIATE_MODE_MACRO: M, S, V.
     RVTEST_TRAP_PROLOG S
     #ifdef H_SUPPORTED
@@ -1708,6 +1762,41 @@
 /**** Set up S-mode trap handler and initialize S-mode CSRs                             ****/
 /**** Switch into S-mode                                                                ****/
 /*******************************************************************************************/
+/**** S-mode CSRs that ACT's S-mode runtime initializes. They are S-mode CSRs, so this ****/
+/**** runs in M-mode during the reference boot, or in S-mode after the T-SEE hands off. ****/
+.macro RVTEST_SMODE_CSR_INIT
+  #ifdef SSSTATEEN_SUPPORTED
+    li t0, SSTATEEN0_JVT | SSTATEEN0_FCSR
+    csrw sstateen0, t0 // enable access from lower privilege mode; clear the other writable bits
+    csrw sstateen1, zero // keep any writable bits of sstateen1-3 disabled
+    csrw sstateen2, zero
+    csrw sstateen3, zero
+  #endif
+
+  // Initialize S-mode CSRs
+
+  // make counters accessible to a lower privilege mode if one exists
+  li t0, -1
+  csrw scounteren, t0 // Enable all counters for access from next lower priv mode
+
+  // Disable all privileged environment configuration, and enable unprivileged configuration
+  // Privileged tests that want to use these features should turn them on
+  // Unprivileged tests don't make SBI calls so the features should already be enabled
+  // senvcfg.PMM = 00: Disable Smnpm pointer masking at next lower privilege mode (RV64 only)
+  // senvcfg.SSE = 0: Disable Zicfiss shadow stacks
+  // senvcfg.LPE = 0: Disable Zicfilp landing pads
+  // senvcfg.FIOM = 0: Disable Fence of I/O Implies Memory
+  // senvcfg.CBZE = 1: Enable Zicboz cache block zero instructions
+  // senvcfg.CBCFE = 1: Enable Zicbom cache block clean/flush instructions
+  // senvcfg.CBIE = 11: Enable Zicbom cache block invalidate instructions to perform invalidate operation
+  #ifdef S1P12P0_OR_LATER_SUPPORTED
+    li t0, SENVCFG_CBIE | SENVCFG_CBCFE | SENVCFG_CBZE
+    csrw senvcfg, t0
+  #endif
+
+  // Boot into S-mode
+.endm
+
 .macro RVTEST_BOOT_TO_SMODE
   // Runs in M-mode at boot, as the reference T-SEE's M-level setup for S-mode: it writes the
   // M-mode delegation CSRs directly, initializes the S-mode CSRs, and enters S-mode through
@@ -1765,36 +1854,8 @@
   // sstateen0.JVT = 1: Enable jvt for Zcmt
   // sstateen0.FCSR = 1: Enable access to floating-point CSRs for Zfinx
   // Keep custom state and reserved bits disabled.
-  #ifdef SSSTATEEN_SUPPORTED
-    li t0, SSTATEEN0_JVT | SSTATEEN0_FCSR
-    csrw sstateen0, t0 // enable access from lower privilege mode; clear the other writable bits
-    csrw sstateen1, zero // keep any writable bits of sstateen1-3 disabled
-    csrw sstateen2, zero
-    csrw sstateen3, zero
-  #endif
+  RVTEST_SMODE_CSR_INIT
 
-  // Initialize S-mode CSRs
-
-  // make counters accessible to a lower privilege mode if one exists
-  li t0, -1
-  csrw scounteren, t0 // Enable all counters for access from next lower priv mode
-
-  // Disable all privileged environment configuration, and enable unprivileged configuration
-  // Privileged tests that want to use these features should turn them on
-  // Unprivileged tests don't make SBI calls so the features should already be enabled
-  // senvcfg.PMM = 00: Disable Smnpm pointer masking at next lower privilege mode (RV64 only)
-  // senvcfg.SSE = 0: Disable Zicfiss shadow stacks
-  // senvcfg.LPE = 0: Disable Zicfilp landing pads
-  // senvcfg.FIOM = 0: Disable Fence of I/O Implies Memory
-  // senvcfg.CBZE = 1: Enable Zicboz cache block zero instructions
-  // senvcfg.CBCFE = 1: Enable Zicbom cache block clean/flush instructions
-  // senvcfg.CBIE = 11: Enable Zicbom cache block invalidate instructions to perform invalidate operation
-  #ifdef S1P12P0_OR_LATER_SUPPORTED
-    li t0, SENVCFG_CBIE | SENVCFG_CBCFE | SENVCFG_CBZE
-    csrw senvcfg, t0
-  #endif
-
-  // Boot into S-mode
   RVTEST_TSBI_GOTO_SMODE
 .endm
 

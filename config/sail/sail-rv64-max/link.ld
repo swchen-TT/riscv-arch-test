@@ -2,6 +2,9 @@
 RAM_ORIGIN = 0x80000000;
 RAM_LENGTH = 0x80000000;
 TEST_BASE = RAM_ORIGIN;
+/* The T-SEE region (CTP "Linker Script"): the reference T-SEE, tsee.S, and the boot entry. */
+TSEE_BASE = TEST_BASE;
+TSEE_SIZE = 0x10000;
 NUM_HARTS = 1;
 
 /* Most users should not need to modify anything below this line. */
@@ -22,8 +25,10 @@ SECTIONS
 {
   ASSERT(TEST_BASE >= ORIGIN(ram) && TEST_BASE < ORIGIN(ram) + LENGTH(ram), "TEST_BASE is outside RAM; update TEST_BASE and RAM_ORIGIN/RAM_LENGTH in link.ld, and the matching memory.regions entry in sail.json")
 
-  .text.init   TEST_BASE : { *(.text.init) } > ram
-  .text.rvtest . : { *(.text.rvtest) *(.text.rvtest.*) } > ram
+  .text.init   TSEE_BASE : { *(.text.init) } > ram
+  .tsee . : { *(.text.tsee) *(.text.tsee.*) *(.data.tsee) *(.data.tsee.*) } > ram
+  ASSERT(. <= TSEE_BASE + TSEE_SIZE, "The T-SEE does not fit in TSEE_SIZE; increase TSEE_SIZE in link.ld")
+  .text.rvtest TSEE_BASE + TSEE_SIZE : { *(.text.rvtest) *(.text.rvtest.*) } > ram
 
   . = ALIGN(0x4000);
   .rodata . : { *(.rodata) *(.rodata.*) *(.srodata) *(.srodata.*) } > ram

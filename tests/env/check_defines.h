@@ -5,6 +5,9 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 ########## test.S CHECKS ##########
+// The reference T-SEE (tsee.S) is not a test and includes these headers only for the
+// platform macros and the trap handler.
+#ifndef RVTEST_TSEE_BUILD
 #ifndef TEST_FILE
   #error "TEST_FILE not defined. It should be passed on the compiler command line."
 #endif
@@ -24,6 +27,7 @@
 #else
   #define TRAP_SIGUPD_WORDS ((TRAP_SIGUPD_COUNT)*4)
 #endif
+#endif // RVTEST_TSEE_BUILD
 
 ########## GLOBAL XLEN CHECK  ##########
 #ifndef __riscv_xlen
