@@ -112,7 +112,7 @@ The T-SEE occupies the _T-SEE region_, from `TSEE_BASE` up to `TSEE_BASE + TSEE_
 
 * The S-mode program must not read, write or execute the T-SEE region. The T-SEE may make the region inaccessible to S-mode and U-mode, for example with PMP.
 * S-mode and U-mode can read, write and execute all main memory outside the T-SEE region. How the T-SEE grants this access, through PMP or otherwise, is not visible to the S-mode program, and the S-mode program must not depend on it. Tests that program PMP run in M-mode and take the PMP parameters from the UDB configuration.
-* Outside its region, the T-SEE writes main memory only to serve a T-SBI call.
+* Outside its region, the T-SEE writes main memory only where the definition of a T-SBI call requires it, such as TSBI_SW.
 * `RVMODEL_HALT_*` and `RVMODEL_IO_*` run in the caller's mode, so the memory and devices that they access, such as `tohost` or a UART, are outside the T-SEE region. When address translation is active, the S-mode program maps them with virtual address equal to physical address.
 
 ==== After Entry
@@ -120,6 +120,19 @@ The T-SEE occupies the _T-SEE region_, from `TSEE_BASE` up to `TSEE_BASE + TSEE_
 * The S-mode program owns all S-mode, HS-mode and VS-mode state, including `stvec`, `sscratch`, `vstvec`, `vsscratch`, `hedeleg` and `hideleg`, and initializes each such CSR that it uses. The T-SEE may write these CSRs during boot. After entry, it accesses them only to forward a trap or to serve a call.
 * The T-SEE serves T-SBI calls made with `ecall` from HS-mode. `medeleg` delegates `ecall` from U-mode and VS-mode, so a T-SBI call from U-mode, VS-mode or VU-mode traps to the S-mode program. The S-mode program serves the call or forwards it to the T-SEE with its own `ecall`.
 * The S-mode program ends a test with `RVMODEL_HALT_PASS` or `RVMODEL_HALT_FAIL`, which may be called from any mode.
+
+[[tsee-traps]]
+==== Traps to M-mode
+
+After entry, the T-SEE handles each trap that reaches M-mode in one of three ways:
+
+. A call: an `ecall` from HS-mode.  The T-SEE serves the T-SBI call in `a0`, as <<t-tsbi>> defines.
+. A trap in the delegation set: an exception whose bit is set in the `medeleg` value of <<t-tsee-handoff-csrs>>, or an interrupt whose bit is set in the `mideleg` value.  Such a trap reaches M-mode only when the bit is read-only 0 or the T-SEE keeps it clear to check the trap first (see <<invisible-traps>>).  The T-SEE forwards it to the S-mode program, as described in <<m-mode-dance>>, unless it emulates the instruction.
+. Any other trap is unexpected and ends the test.  The T-SEE halts with `RVMODEL_HALT_FAIL`.  It should first print `mcause`, `mepc` and `mtval` with `RVMODEL_IO_WRITE_STR`.  This includes a trap that the T-SEE takes while it serves a call, an M-level interrupt, and an `ecall` from M-mode.
+
+The T-SEE records no trap in memory.  A test that checks a trap records it in the S-mode program, which takes every trap that the tests expect.
+
+NOTE: The reference T-SEE also serves ACT's calls (see <<act-calls>>), and ACT's tests that boot to M-mode use its M-mode trap handler as their own.  Those uses are outside this section, which covers only harts that implement S-mode and tests that do not boot to M-mode.
 
 [[rvmodel-macros]]
 === RVMODEL DUT-Specific Macros
@@ -380,7 +393,7 @@ The T-SBI is invoked with the `ecall` instruction.  The operation is passed in `
 [%AUTOWIDTH]
 |===
 |Function Name|Operation(`a0`)|Description
-|TSBI_ECALL_TEST|0x00000073|Test `ecall` to the execution environment.  The trap handler records the `ecall` in the trap signature and returns past it with xEPC in `a0`.
+|TSBI_ECALL_TEST|0x00000073|Test `ecall` to the execution environment.  The T-SEE returns past the `ecall` with the address of the `ecall` in `a0`.  It does not write memory: a caller that checks the call records `a0` itself.
 |TSBI_CSR_SET|0x<CSR>5a073|Performs the functionality of a CSRS instruction specified by the opcode. `a1` contains the value to write. <CSR> is the 12-bit CSR encoding.
 |TSBI_CSR_CLEAR|0x<CSR>5b073|Performs CSRC instruction specified by the opcode.  `a1` contains the value to write.
 |TSBI_CSR_WRITE|0x<CSR>59073|Performs CSRW instruction specified by the opcode.  `a1` contains the value to write.
