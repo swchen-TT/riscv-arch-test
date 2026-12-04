@@ -1243,11 +1243,13 @@ def _generate_access_trap_tests(test_data: TestData, mode: str) -> list[TestChun
     return chunks
 
 
-def _generate_native_triggers_tests(test_data: TestData, mode: str) -> list[TestChunk]:
+def _generate_native_triggers_tests(test_data: TestData, mode: str, delegate: bool) -> list[TestChunk]:
     """Generate native-trigger breakpoint-delegation tests (S and U suites).
 
-    Each supported trigger type fires once from ``mode`` with medeleg[3] clear and once with it set. The trap
+    Each supported trigger type fires from ``mode`` with medeleg[3] set (``delegate``) or clear. The trap
     record names the mode the breakpoint was handled in, and rvtest_trap_count is signed after each case.
+    The cases with medeleg[3] clear take the breakpoint in M-mode, so they boot to M-mode: in a test that boots
+    to S-mode or U-mode, the M-mode trap handler is the T-SEE and fails the test on a trap it does not forward.
     SIE stays 1 in the S suite: with medeleg[3]=1, harts using the interrupt-enable re-entrancy option do not
     fire S-mode triggers while SIE=0.
     """
@@ -1258,7 +1260,7 @@ def _generate_native_triggers_tests(test_data: TestData, mode: str) -> list[Test
     ######################################
     coverpoint = f"cp_breakpoint_delegate_{mode.lower()}"
     ######################################
-    lines = test_data.new_test_chunk(chunks, "breakpoint_delegate").code
+    lines = test_data.new_test_chunk(chunks, "breakpoint_delegate" if delegate else "breakpoint_undelegated").code
     lines.append(
         comment_banner(
             coverpoint,
@@ -1269,33 +1271,29 @@ def _generate_native_triggers_tests(test_data: TestData, mode: str) -> list[Test
     cfg_reg, addr_reg, data_reg, temp_reg = test_data.int_regs.get_registers(
         4, exclude_regs=[2], reg_range=list(range(8, 16))
     )
-    for delegate in (0, 1):
-        # T-SBI does not write medeleg, so change it in M-mode
-        lines.extend(
-            [
-                "RVTEST_TSBI_GOTO_MMODE",
-                *_set_medeleg(temp_reg, 3, bool(delegate)),
-                f"RVTEST_TSBI_GOTO_{mode}MODE",
-                *_global_ie(mode, True),
-            ]
-        )
-        for trig_num in TRIGGERS:
-            lines.extend([f"\n{_num_guard(trig_num)}", *_select_trigger(cfg_reg, trig_num, mode)])
-            for trig_type in ("mcontrol6", "icount"):
-                guards = _fire_guards(trig_type, trig_num, mode)
-                lines.extend(
-                    [
-                        *guards,
-                        _add_tc(
-                            test_data, f"trig_num_{trig_num}_{trig_type}_delegate_{delegate}", coverpoint, covergroup
-                        ),
-                        *_fire_supported_trigger(trig_type, trig_num, mode, cfg_reg, addr_reg, data_reg),
-                        *_sign_trap_count(data_reg, test_data),
-                        *(["#endif"] * len(guards)),
-                    ]
-                )
-            lines.append(f"#endif // UDB_SDTRIG_NUM_TRIGGERS > {trig_num}")
-    lines.extend(_global_ie(mode, False))  # medeleg[3] stays 1, as the suite boots
+    if delegate:
+        # A test that boots to S-mode or U-mode starts with medeleg[3] set
+        lines.extend(_global_ie(mode, True))
+    else:
+        # The test boots to M-mode, where medeleg starts at 0
+        lines.extend([f"RVTEST_TSBI_GOTO_{mode}MODE", *_global_ie(mode, True)])
+    for trig_num in TRIGGERS:
+        lines.extend([f"\n{_num_guard(trig_num)}", *_select_trigger(cfg_reg, trig_num, mode)])
+        for trig_type in ("mcontrol6", "icount"):
+            guards = _fire_guards(trig_type, trig_num, mode)
+            lines.extend(
+                [
+                    *guards,
+                    _add_tc(
+                        test_data, f"trig_num_{trig_num}_{trig_type}_delegate_{int(delegate)}", coverpoint, covergroup
+                    ),
+                    *_fire_supported_trigger(trig_type, trig_num, mode, cfg_reg, addr_reg, data_reg),
+                    *_sign_trap_count(data_reg, test_data),
+                    *(["#endif"] * len(guards)),
+                ]
+            )
+        lines.append(f"#endif // UDB_SDTRIG_NUM_TRIGGERS > {trig_num}")
+    lines.extend(_global_ie(mode, False))
 
     test_data.int_regs.return_registers([cfg_reg, addr_reg, data_reg, temp_reg])
     chunks.append(test_data.end_test_chunk())
@@ -4684,8 +4682,21 @@ def register_sdtrig_suite(mode: str, required_extensions: list[str | list[str]],
             extra_defines=imprecise,
         )
         def make_sdtrig_native_triggers(test_data: TestData) -> list[TestChunk]:
-            """Breakpoint delegation tests."""
-            return _with_trap_counts(_generate_native_triggers_tests(test_data, mode))
+            """Breakpoint delegation tests with medeleg[3] set."""
+            return _with_trap_counts(_generate_native_triggers_tests(test_data, mode, delegate=True))
+
+        @add_priv_test_generator(
+            suite,
+            required_extensions=[*required_extensions, "Sm"] if mode == "S" else [*required_extensions, "S", "Sm"],
+            march_extensions=[],
+            extra_defines=[
+                *(d for d in imprecise if not d.startswith("#define BOOT_TO_")),
+                "#define BOOT_TO_MMODE",
+            ],
+        )
+        def make_sdtrig_native_triggers_undelegated(test_data: TestData) -> list[TestChunk]:
+            """Breakpoint delegation tests with medeleg[3] clear, which take the breakpoint in M-mode."""
+            return _with_trap_counts(_generate_native_triggers_tests(test_data, mode, delegate=False))
 
     @add_priv_test_generator(
         suite, required_extensions=required_extensions, march_extensions=[], extra_defines=imprecise

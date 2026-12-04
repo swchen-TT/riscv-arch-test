@@ -14,6 +14,7 @@ A setup argument holds lines emitted before each testcase, such as initializing 
 from collections.abc import Mapping, Sequence
 
 from testgen.asm.helpers import comment_banner, write_sigupd
+from testgen.asm.tsbi import ecall_test
 from testgen.data.state import TestData
 
 
@@ -217,7 +218,7 @@ def generate_ecall_tests(
     lines = [
         comment_banner(coverpoint, description),
         test_data.add_testcase(testcase_name, coverpoint, covergroup),
-        "RVTEST_TSBI_ECALL_TEST  # ecall to the execution environment, recorded in the trap signature",
+        *ecall_test(test_data),
     ]
     return lines
 
@@ -372,7 +373,7 @@ def generate_delegated_fault_tests(
     lines.extend(
         [
             test_data.add_testcase(tag, coverpoints["ecall"], covergroup),
-            "RVTEST_TSBI_ECALL_TEST  # ecall to the execution environment, recorded in the trap signature",
+            *ecall_test(test_data),
         ]
     )
     return lines

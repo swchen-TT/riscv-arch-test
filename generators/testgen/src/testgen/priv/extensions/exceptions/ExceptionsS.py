@@ -9,7 +9,7 @@
 """Exceptions S-mode test generator (refactored, calls ExceptionsCommon)."""
 
 from testgen.asm.helpers import comment_banner, write_sigupd
-from testgen.asm.tsbi import tsbi_call, tsbi_call_or_direct
+from testgen.asm.tsbi import ecall_test, tsbi_call, tsbi_call_or_direct
 from testgen.data.state import TestData
 from testgen.data.test_chunk import TestChunk
 from testgen.priv.extensions.exceptions.ExceptionsCommon import (
@@ -123,7 +123,7 @@ def _generate_xstatus_ie_tests(test_data: TestData, mode_tag: str, priv_mode: in
             lines.extend(
                 [
                     test_data.add_testcase(tag, coverpoint, covergroup),
-                    "RVTEST_TSBI_ECALL_TEST  # ecall to the execution environment, recorded in the trap signature",
+                    *ecall_test(test_data),
                 ]
             )
 

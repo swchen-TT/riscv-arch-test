@@ -10,10 +10,25 @@
 
 import re
 
+from testgen.asm.helpers import write_sigupd
 from testgen.constants import INDENT
+from testgen.data.state import TestData
 
 _CSR_INSTR_RE = re.compile(r"(?i)(csrr|csrw|csrs|csrc)\s+([^,\s]+)\s*,\s*([^,\s]+)")
 _MEM_INSTR_RE = re.compile(r"(?i)(lw|ld|sw|sd)\s+([^,\s]+)\s*,\s*([-+]?(?:0x[0-9a-f]+|\d+))\s*\(\s*([^\)\s]+)\s*\)")
+
+
+def ecall_test(test_data: TestData) -> list[str]:
+    """
+    Generate an ecall to the execution environment and check the address it returns.
+
+    The handler that takes the call returns the address of the ecall in a0. The T-SEE
+    records nothing in the trap signature (CTP "Traps to M-mode"), so the test records a0.
+    """
+    return [
+        f"{INDENT}RVTEST_TSBI_ECALL_TEST  # ecall to the execution environment; a0 = address of the ecall",
+        write_sigupd(10, test_data),
+    ]
 
 
 def tsbi_call(instr: str) -> str:

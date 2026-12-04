@@ -1698,7 +1698,7 @@
   // medeleg[22] = 1: delegate virtual instruction
   // medeleg[23] = 1: delegate store guest-page fault
   // higher bits are reserved or custom
-  li t0, 0x0FCB5FF
+  li t0, RVTEST_TSEE_MEDELEG
   csrw medeleg, t0
 
   // Delegate supervisor interrupts to S-mode. Do not delege M-mode interrupts.
@@ -1713,7 +1713,7 @@
   // mideleg.MSIP = 0: don't delegate machine software interrupts
   // mideleg.MTIP = 0: don't delegate machine timer interrupts
   // mideleg.MEIP = 0: don't delegate machine external interrupts
-  li t0, 0x3666
+  li t0, RVTEST_TSEE_MIDELEG
   csrw mideleg, t0
 
   // Enable necessary state for access from lower privilege modes

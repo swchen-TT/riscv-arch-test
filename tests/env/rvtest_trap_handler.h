@@ -176,6 +176,21 @@
   #define EXCPT_CAUSE_MSK ((1<<5)-1)             // 5-bit mask to extract cause index
 #endif
 
+// The trap delegation that the reference T-SEE sets up for the S-mode program
+// (CTP "T-SEE Handoff to S-mode"): every exception except ecall from S-mode and
+// M-mode and double trap, and every supervisor-level interrupt.
+#define RVTEST_TSEE_MEDELEG 0x0FCB5FF
+#define RVTEST_TSEE_MIDELEG 0x3666
+
+// The M-mode trap handler acts as the T-SEE (CTP "Traps to M-mode") when the hart
+// implements S-mode and the test does not boot to M-mode. It then records no trap:
+// it serves calls, forwards traps in the delegation set to S-mode, and fails the
+// test on any other trap. Otherwise it is the test's own handler and records every
+// trap in the trap signature.
+#if defined(S_SUPPORTED) && defined(STANDARD_SM_SUPPORTED) && !defined(BOOT_TO_MMODE)
+  #define RVTEST_TSEE_ROLE
+#endif
+
 //==============================================================================
 // SECTION 5: MODE ENCODING CONSTANTS
 //
@@ -831,7 +846,9 @@ init_\__MODE__\()tvec:
         // source for the relocation fallback below if xTVEC rejects the write.
         // TODO: Update this to use the trampoline so it works for all xTVEC configs.
   .ifc \__MODE__ , M
+    #ifndef RVTEST_TSEE_ROLE                       // the T-SEE records nothing, so it keeps the trampoline
         LA(     T5, trap_handler_fastillegalinstr)
+    #endif
   .endif
   #ifdef S_SUPPORTED
     .ifc \__MODE__ , S
@@ -1200,7 +1217,11 @@ common_\__MODE__\()entry:                       // common entry for all traps in
         and     T4, T4, T5                        // T4 = masked xcause (int bit + cause[11:0] only)
         addi    T3, T4, -CAUSE_USER_ECALL         // T3 = masked_cause - 8 (maps ecall causes 8..11 to 0..3)
         srli    T3, T3, 2                          // T3 = (cause-8) >> 2 (0 only if cause was 8,9,10, or 11)
+#ifdef RVTEST_TSEE_ROLE
+        bnez    T3, tsee_trap                     // not an ecall -> forward it or fail the test
+#else
         bnez    T3, \__MODE__\()trapsig_ptr_upd   // not an ecall -> go to normal trap signature recording
+#endif
 
 tsbi_\__MODE__\()dispatch:
         // a0 (caller's SBI operation code) is read directly below — it is
@@ -1222,11 +1243,204 @@ tsbi_\__MODE__\()dispatch:
         //--------------------------------------------------------------
         // T-SBI ECALL_TEST handler (M-mode)
         //
-        // Records the ecall in the trap signature and returns past it with a0 = mepc.
+        // Returns past the ecall with a0 = mepc. As the test's own handler, it also
+        // records the ecall in the trap signature. As the T-SEE, it records nothing.
         //--------------------------------------------------------------
 tsbi_\__MODE__\()ecall_test:
         csrr    a0, CSR_XEPC                       // a0 = mepc = ecall address (the record path keeps a0)
+#ifdef RVTEST_TSEE_ROLE
+        addi    T4, a0, 4                          // ecall is always 4 bytes
+        csrw    CSR_XEPC, T4
+        j       resto_\__MODE__\()rtn              // restore and mret past the ecall
+#else
         j       \__MODE__\()trapsig_ptr_upd       // record the trap and return past the ecall
+#endif
+
+#ifdef RVTEST_TSEE_ROLE
+        //--------------------------------------------------------------
+        // T-SEE handling of a trap that is not an ecall (CTP "Traps to M-mode")
+        //
+        // An exception in RVTEST_TSEE_MEDELEG from a lower mode reached M-mode only
+        // because its medeleg bit is read-only 0: forward it to HS-mode, or to
+        // VS-mode when the trap came from a guest and hedeleg delegates it.
+        // Anything else ends the test. Illegal-instruction traps that invisible-trap
+        // emulation keeps in M-mode take the invisible handler's own forward path.
+        // Delegable interrupts are not forwarded yet: they also end the test.
+        // T5 = mcause.
+        //--------------------------------------------------------------
+tsee_trap:
+        bltz    T5, tsee_unexpected                 // interrupt
+        li      T4, NUM_SPECD_EXCPTCAUSES
+        bgeu    T5, T4, tsee_unexpected             // custom or reserved cause
+        LI(     T4, RVTEST_TSEE_MEDELEG)
+        srl     T4, T4, T5
+        andi    T4, T4, 1
+        beqz    T4, tsee_unexpected                 // not in the delegation set
+        csrr    T1, CSR_MSTATUS
+        LI(     T4, MSTATUS_MPP)
+        and     T3, T1, T4
+        beq     T3, T4, tsee_unexpected             // a trap from M-mode itself
+
+  #ifdef H_SUPPORTED
+    #if (UDB_MXLEN==32)
+        csrr    T2, CSR_MSTATUSH                    // T2[7:6] = MPV, GVA
+    #else
+        srli    T2, T1, 32                          // T2[7:6] = MPV, GVA
+    #endif
+        andi    T4, T2, (1 << MPV_LSB)
+        beqz    T4, tsee_forward_hs                 // from HS-mode or U-mode
+        csrr    T4, CSR_HEDELEG
+        srl     T4, T4, T5
+        andi    T4, T4, 1
+        bnez    T4, tsee_forward_vs                 // from a guest, and hedeleg delegates it
+  #endif
+
+tsee_forward_hs:
+        // Reproduce HS-mode (S-mode) trap entry from the M-mode trap state.
+        csrr    T4, CSR_MEPC
+        csrw    CSR_SEPC, T4
+        csrw    CSR_SCAUSE, T5
+        csrr    T4, CSR_MTVAL
+        csrw    CSR_STVAL, T4
+  #ifdef H_SUPPORTED
+        csrr    T4, CSR_MTVAL2
+        csrw    CSR_HTVAL, T4
+        csrr    T4, CSR_MTINST
+        csrw    CSR_HTINST, T4
+        // hstatus.SPV and GVA take mstatus.MPV and GVA, which sit at the same bit
+        // positions in T2. SPVP is written only for a trap from a guest.
+        LI(     T4, HSTATUS_SPV | HSTATUS_GVA)
+        csrc    CSR_HSTATUS, T4
+        and     T4, T2, T4
+        csrs    CSR_HSTATUS, T4
+        andi    T4, T2, (1 << MPV_LSB)
+        beqz    T4, tsee_forward_hs_status
+        LI(     T4, HSTATUS_SPVP)
+        csrc    CSR_HSTATUS, T4
+        srli    T4, T1, MPP_LSB
+        andi    T4, T4, 1                           // nominal privilege: VS = 1, VU = 0
+        slli    T4, T4, 8                           // hstatus.SPVP is bit 8
+        csrs    CSR_HSTATUS, T4
+    #if (UDB_MXLEN==32)
+        li      T4, (1 << MPV_LSB)
+        csrc    CSR_MSTATUSH, T4                    // mret enters HS-mode, not the guest
+    #else
+        LI(     T4, MSTATUS_MPV)
+        csrc    CSR_MSTATUS, T4
+    #endif
+tsee_forward_hs_status:
+  #endif
+        // SPIE takes SIE, SIE is cleared, and SPP records S (or VS) versus U (or VU).
+        andi    T4, T1, MSTATUS_SIE
+        slli    T4, T4, 4                           // SIE -> SPIE
+        srli    T3, T1, MPP_LSB
+        andi    T3, T3, 1
+        slli    T3, T3, 8                           // MPP[0] -> SPP
+        or      T3, T3, T4
+        LI(     T4, MSTATUS_SIE | MSTATUS_SPIE | MSTATUS_SPP)
+        csrc    CSR_MSTATUS, T4
+        csrs    CSR_MSTATUS, T3
+        csrr    T1, CSR_STVEC                       // exceptions enter at the stvec base
+        j       tsee_forward_enter
+
+  #ifdef H_SUPPORTED
+tsee_forward_vs:
+        // Reproduce VS-mode trap entry. MPV stays set, so mret enters VS-mode.
+        csrr    T4, CSR_MEPC
+        csrw    CSR_VSEPC, T4
+        csrw    CSR_VSCAUSE, T5
+        csrr    T4, CSR_MTVAL
+        csrw    CSR_VSTVAL, T4
+        csrr    T3, CSR_VSSTATUS
+        andi    T4, T3, MSTATUS_SIE
+        slli    T4, T4, 4                           // SIE -> SPIE
+        srli    T3, T1, MPP_LSB
+        andi    T3, T3, 1
+        slli    T3, T3, 8                           // VS versus VU -> SPP
+        or      T3, T3, T4
+        LI(     T4, MSTATUS_SIE | MSTATUS_SPIE | MSTATUS_SPP)
+        csrc    CSR_VSSTATUS, T4
+        csrs    CSR_VSSTATUS, T3
+        csrr    T1, CSR_VSTVEC
+  #endif
+
+tsee_forward_enter:
+        andi    T1, T1, -4                          // the base, without the MODE bits
+        csrw    CSR_MEPC, T1
+        LI(     T4, MSTATUS_MPP)
+        csrc    CSR_MSTATUS, T4
+        LI(     T4, MPP_SMODE)
+        csrs    CSR_MSTATUS, T4
+        j       resto_\__MODE__\()rtn
+
+        //--------------------------------------------------------------
+        // Unexpected trap: print mcause, mepc and mtval, then halt with
+        // RVMODEL_HALT_FAIL. This never returns, so it clobbers any register.
+        // A trap taken while printing comes back here and halts at once.
+        //--------------------------------------------------------------
+tsee_unexpected:
+        LA(     T1, tsee_fail_flag)
+        LREG    T2, 0(T1)
+        bnez    T2, tsee_halt
+        li      T2, 1
+        SREG    T2, 0(T1)
+        LA(     a1, tsee_fail_buf)                  // a1 = write pointer
+        LA(     a2, tsee_cause_str)
+        jal     tsee_put_str
+        csrr    a3, CSR_MCAUSE
+        jal     tsee_put_hex
+        LA(     a2, tsee_epc_str)
+        jal     tsee_put_str
+        csrr    a3, CSR_MEPC
+        jal     tsee_put_hex
+        LA(     a2, tsee_tval_str)
+        jal     tsee_put_str
+        csrr    a3, CSR_MTVAL
+        jal     tsee_put_hex
+        LA(     a2, tsee_eol_str)
+        jal     tsee_put_str
+        sb      zero, 0(a1)
+        LA(     a0, tsee_fail_buf)
+        call    rvmodel_io_write_str
+tsee_halt:
+        call    rvmodel_halt_fail
+        j       tsee_halt
+
+tsee_put_str:                                       // append the string at a2 to a1
+        lbu     a4, 0(a2)
+        beqz    a4, 2f
+        sb      a4, 0(a1)
+        addi    a1, a1, 1
+        addi    a2, a2, 1
+        j       tsee_put_str
+2:      ret
+
+tsee_put_hex:                                       // append a3 as UDB_MXLEN/4 hex digits to a1
+        li      a4, UDB_MXLEN-4
+1:      srl     a5, a3, a4
+        andi    a5, a5, 0xF
+        addi    a5, a5, '0'
+        li      a2, '9'+1
+        bltu    a5, a2, 2f
+        addi    a5, a5, 'a'-'9'-1
+2:      sb      a5, 0(a1)
+        addi    a1, a1, 1
+        addi    a4, a4, -4
+        bgez    a4, 1b
+        ret
+
+        .pushsection .data.tsee, "aw", @progbits    // T-SEE data, kept out of the test's .data
+        .p2align 3
+tsee_fail_flag:
+        .dword  0
+tsee_fail_buf:
+        .space  96
+tsee_cause_str: .string "T-SEE: unexpected trap: mcause 0x"
+tsee_epc_str:   .string " mepc 0x"
+tsee_tval_str:  .string " mtval 0x"
+tsee_eol_str:   .string "\n"
+        .popsection
+#endif // RVTEST_TSEE_ROLE
 
         //--------------------------------------------------------------
         // T-SBI GOTO_xMODE handler (M-mode)
