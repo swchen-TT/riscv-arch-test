@@ -95,7 +95,7 @@ NOTE: The ACT S/HS and VS-mode trap handlers implement the same calls, and the T
 
 The following macros are defined in `tests/env/rvtest_tsbi.h` for developer convenience to make T-SBI calls and ACT calls.  They are not required.  The header depends only on `tsbi.h`.
 
-* RVTEST_TSBI_ECALL_TEST(): records the `ecall` in the trap signature and returns xEPC in `a0`
+* RVTEST_TSBI_ECALL_TEST(): returns the address of the `ecall` in `a0`.  When the ACT S/HS-mode or VS-mode handler serves the call for a U-mode, VS-mode or VU-mode caller, it also records the trap in the trap signature.  In a test that boots to M-mode, the M-mode handler records it too.  Otherwise an HS-mode caller's call reaches the T-SEE, which records nothing, so ACT's generators record `a0` in the signature after it.
 * RVTEST_TSBI_CSR_SET(csr, imm)
 * RVTEST_TSBI_CSR_CLEAR(csr, imm)
 * RVTEST_TSBI_CSR_WRITE(csr, imm)
