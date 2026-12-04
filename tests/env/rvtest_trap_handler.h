@@ -191,6 +191,15 @@
   #define RVTEST_TSEE_ROLE
 #endif
 
+// RVTEST_TSEE_BUILD: this file is assembled for tsee.S, the reference T-SEE, which is its
+// own unit. Only the M-mode handler in its T-SEE role is instantiated, and it refers to no
+// ACT code or data except the bookkeeping that ACT's GOTO calls use.
+// RVTEST_TSEE_SPLIT: the test is linked with tsee.S, so the test itself has no M-mode boot
+// or M-mode handler. The build passes it only for tests in the T-SEE role.
+#if defined(RVTEST_TSEE_SPLIT) && !defined(RVTEST_TSEE_ROLE) && !defined(RVTEST_TSEE_BUILD)
+  #error "RVTEST_TSEE_SPLIT is set for a test that boots to M-mode or a hart without S-mode"
+#endif
+
 //==============================================================================
 // SECTION 5: MODE ENCODING CONSTANTS
 //
@@ -359,6 +368,14 @@
 1:
 .endm
 
+// ACT's M, S/HS and VS save areas, which are contiguous in ACT's data. The reference T-SEE
+// has its own M-mode save area, so it reaches ACT's through rvtest_trap_areas.
+#ifdef RVTEST_TSEE_BUILD
+  #define RVTEST_ACT_TRAP_AREAS rvtest_trap_areas
+#else
+  #define RVTEST_ACT_TRAP_AREAS Mtramptbl_sv
+#endif
+
 // Relocate the resume address (xEPC, already past the ecall) of
 // RVTEST_TSBI_GOTO_MMODE, RVTEST_TSBI_GOTO_SMODE and RVTEST_TSBI_GOTO_UMODE
 // between the two mappings of the code region.
@@ -400,7 +417,7 @@
 #ifdef S_SUPPORTED
   #ifdef H_SUPPORTED
         // Guests use the code alias registered in the V save area.
-        LA(     T2, Mtramptbl_sv)
+        LA(     T2, RVTEST_ACT_TRAP_AREAS)
         addi    T2, T2, sv_area_sz                   // step past the M area: two areas overflow the load immediate
         LREG    T3, code_bgn_off+sv_area_sz(T2)      // T3 = registered guest code alias
         addi    T2, T2, -sv_area_sz
@@ -424,7 +441,7 @@
         blt     a0, T4, 7f                           // not entering a guest
         csrr    T4, CSR_XEPC
         sub     T4, T4, T2                           // T4 = offset into the code region
-        LA(     T2, Mtramptbl_sv)
+        LA(     T2, RVTEST_ACT_TRAP_AREAS)
         LREG    T2, code_seg_siz(T2)                 // T2 = code region size
         bgtu    T4, T2, 7f                           // caller is not in the code region
         add     T4, T4, T3
@@ -436,19 +453,19 @@
         bge     a0, T4, 9f                           // staying in the guest
         csrr    T4, CSR_XEPC
         sub     T4, T4, T3                           // T4 = offset into the guest alias
-        LA(     T3, Mtramptbl_sv)
+        LA(     T3, RVTEST_ACT_TRAP_AREAS)
         LREG    T3, code_seg_siz(T3)                 // T3 = code region size
         bgtu    T4, T3, 9f                           // caller is not in the guest alias
         li      T3, TSBI_GOTO_UMODE
         bne     a0, T3, 5f                           // M and S resume in the code region
-        LA(     T2, Mtramptbl_sv)
+        LA(     T2, RVTEST_ACT_TRAP_AREAS)
         LREG    T2, code_bgn_off+sv_area_sz(T2)      // U resumes in the registered S alias
 5:      add     T4, T4, T2
         csrw    CSR_XEPC, T4
         j       9f
 7:
   #endif
-        LA(     T2, Mtramptbl_sv)
+        LA(     T2, RVTEST_ACT_TRAP_AREAS)
         LREG    T3, code_bgn_off+sv_area_sz(T2)      // T3 = registered code alias
         LREG    T2, code_bgn_off(T2)                 // T2 = rvtest_code_begin
         beq     T2, T3, 9f                           // no alias registered
@@ -461,7 +478,7 @@
         bgtu    a0, T4, 9f                           // VS/VU: not relocated
         csrr    T4, CSR_XEPC                         // GOTO_M/SMODE: alias -> code region
         sub     T4, T4, T3                           // T4 = offset into the alias
-        LA(     T3, Mtramptbl_sv)
+        LA(     T3, RVTEST_ACT_TRAP_AREAS)
         LREG    T3, code_seg_siz(T3)                 // T3 = code region size
   .ifc \__MODE__ , M
         bgtu    T4, T3, 8f                           // not in the alias: an M caller entering S goes the other way
@@ -479,7 +496,7 @@
         // through the alias, so send S-mode there, exactly as GOTO_UMODE does.
 8:      li      T4, TSBI_GOTO_SMODE
         bne     a0, T4, 9f                           // GOTO_MMODE: M does not translate, nothing to do
-        LA(     T3, Mtramptbl_sv)
+        LA(     T3, RVTEST_ACT_TRAP_AREAS)
         LREG    T3, code_bgn_off+sv_area_sz(T3)      // T3 = registered code alias (clobbered above)
 1:      csrr    T4, CSR_SATP
     #if (UDB_MXLEN==32)
@@ -490,7 +507,7 @@
     #endif
         csrr    T4, CSR_XEPC
         sub     T4, T4, T2                           // T4 = offset into the code region
-        LA(     T2, Mtramptbl_sv)
+        LA(     T2, RVTEST_ACT_TRAP_AREAS)
         LREG    T2, code_seg_siz(T2)                 // T2 = code region size
         bgtu    T4, T2, 9f                           // caller is not in the code region
         add     T4, T4, T3
@@ -732,7 +749,9 @@
 .option push
 .option norvc                                    // no compressed instructions in handler code
 
+#ifndef RVTEST_TSEE_BUILD
 .global \__MODE__\()trampoline                   // make trampoline label globally visible
+#endif
         XCSR_RENAME_FROM_M \__MODE__             // set CSR_X* aliases for this mode (prolog runs in M-mode)
 
         LA(     T1, \__MODE__\()tramptbl_sv)     // T1 = address of this mode's save area in .data
@@ -879,7 +898,11 @@ init_\__MODE__\()tramp:
 // Reserve the entire linked image, including framework code, data, and stack.
 // A fixed trap vector needs separate space outside [rvtest_entry_point, _end).
         bgeu    T2, T3, overlap_\__MODE__\()tramp  // destination range wraps around XLEN
+#ifdef RVTEST_TSEE_BUILD
+        LA(     T5, tsee_entry_point)
+#else
         LA(     T5, rvtest_entry_point)
+#endif
         LA(     T6, _end)
         bgeu    T2, T6, ovlpok_\__MODE__\()tramp
         bgeu    T5, T3, ovlpok_\__MODE__\()tramp
@@ -915,11 +938,16 @@ endcopy_\__MODE__\()tramp:
         beq     T3,T2, rvtest_\__MODE__\()prolog_done  // if full copy completed, prolog is done
         LA(     T5, trap_vector_copy_failed_str)
 abort\__MODE__\()test:
+#ifdef RVTEST_TSEE_BUILD
+        mv      a0, T5
+        j       tsee_fail_str
+#else
         LA(     T6, rvtest_trap_prolog_error)
         SREG    T5, 0(T6)
         LI(     T5, 0)                              // mark setup failure as not yet reported
         LA(     T2, exit_\__MODE__\()cleanup)        // load address of cleanup label
         jr      T2                                   // long jump to cleanup; x7 does not set ELP (Zicfilp)
+#endif
 
 rvtest_\__MODE__\()prolog_done:
         nop                                          // prevent label from collapsing with next section
@@ -1043,8 +1071,10 @@ rvtest_\__MODE__\()prolog_done:
 
   XCSR_RENAME \__MODE__                          // set CSR_X* aliases for this mode's CSRs
 
+#ifndef RVTEST_TSEE_BUILD
 .global \__MODE__\()trampoline                   // make trampoline globally visible (used by prolog)
 .global common_\__MODE__\()entry                 // make common entry globally visible
+#endif
 .option push
 .option norvc                                    // all handler code must be uncompressed (32-bit instructions)
 
@@ -1079,11 +1109,15 @@ rvtest_\__MODE__\()prolog_done:
 // Long-jumps to the failure summary entry, which prints the summary and runs the epilogs.
 
 rvtest_\__MODE__\()endtest:                      // impossible cause landed here
+#ifdef RVTEST_TSEE_BUILD
+        LA(     T2, tsee_unexpected)
+#else
 .ifc \__MODE__ , M
         LA(     T2, rvtest_fail_summary_mmode)    // M-mode is already in trap context
 .else
         LA(     T2, rvtest_fail_summary)          // switch to M-mode before cleanup
 .endif
+#endif
         jr      T2                                // long jump to failure summary and cleanup
 
 //---------- Common Handler ----------
@@ -1148,6 +1182,7 @@ common_\__MODE__\()entry:                       // common entry for all traps in
   // entry in this handler's mode instead: set xPP to this mode and xret to xEPC with every
   // register restored. A fault taken from this handler's own mode is recorded as usual,
   // because retrying it would loop.
+#ifndef RVTEST_TSEE_BUILD
         LI(T4, CAUSE_FETCH_PAGE_FAULT)
         beq     T5, T4, \__MODE__\()fail_fetch_chk
         LI(T4, CAUSE_FETCH_ACCESS)
@@ -1190,6 +1225,7 @@ common_\__MODE__\()entry:                       // common entry for all traps in
         csrc    CSR_XSTATUS, T2                     // report with this mode's interrupts disabled
         j       resto_\__MODE__\()rtn
 \__MODE__\()fail_fetch_done:
+#endif // RVTEST_TSEE_BUILD
 
 
 //==============================================================================
@@ -1406,6 +1442,19 @@ tsee_halt:
         call    rvmodel_halt_fail
         j       tsee_halt
 
+tsee_bad_call:                                      // unsupported T-SBI call: a0 = operation
+        mv      a3, a0
+        LA(     a1, tsee_fail_buf)
+        LA(     a2, tsee_call_str)
+        jal     tsee_put_str
+        jal     tsee_put_hex
+        LA(     a2, tsee_eol_str)
+        jal     tsee_put_str
+        sb      zero, 0(a1)
+        LA(     a0, tsee_fail_buf)
+        call    rvmodel_io_write_str
+        j       tsee_halt
+
 tsee_put_str:                                       // append the string at a2 to a1
         lbu     a4, 0(a2)
         beqz    a4, 2f
@@ -1439,6 +1488,7 @@ tsee_cause_str: .string "T-SEE: unexpected trap: mcause 0x"
 tsee_epc_str:   .string " mepc 0x"
 tsee_tval_str:  .string " mtval 0x"
 tsee_eol_str:   .string "\n"
+tsee_call_str:  .string "T-SEE: unsupported T-SBI call 0x"
         .popsection
 #endif // RVTEST_TSEE_ROLE
 
@@ -1980,10 +2030,20 @@ tsbi_\__MODE__\()instr_not_found:
         j       tsbi_instr_not_found
 .endif
 
+// The T-SBI instruction and CSR tables, which the S/HS-mode handler also uses for the calls it
+// serves itself. With tsee.S, the T-SEE has its own copy and the test emits one with its
+// S/HS-mode handler.
+#ifdef RVTEST_TSEE_SPLIT
+.ifc \__MODE__ , S
+#else
 .ifc \__MODE__ , M
+#endif
 
 tsbi_Minstr_not_found:
 tsbi_instr_not_found:
+#ifdef RVTEST_TSEE_BUILD
+        j       tsee_bad_call
+#else
         // Requested instruction is not in the table: print the offending encoding and
         // terminate the simulation. Registers may be clobbered freely: this never returns.
         mv      T4, a0                             // save unmatched encoding (io_write_str clobbers T1-T3)
@@ -2000,6 +2060,7 @@ tsbi_instr_not_found:
         call    rvmodel_io_write_str
         LA(     T1, rvtest_fail_epilogs_mmode)
         jr      T1
+#endif
 
 // Emit the 32-byte group for one CSR: csrr a0 / csrw a1 / csrs a1 / csrc a1, each followed by ret.
 // The groups must be in ascending CSR-address order for the binary search, so each use checks that
@@ -2322,6 +2383,7 @@ tsbi_instr_table:
 //   6. Restores registers and returns via xret
 //==============================================================================
 
+#ifndef RVTEST_TSEE_BUILD                         // the T-SEE records no trap
 \__MODE__\()trapsig_ptr_upd:                      // pre-update trap signature pointer
         LA(     T1, rvtest_trap_count)            // T1 = address of trap_count
         LREG    T2, 0(T1)                         // T2 = current count
@@ -2670,6 +2732,8 @@ dispatch_\__MODE__\()spcl_excpt_handler:
         li      T2, int_hndlr_tblsz                // T2 = offset to exception dispatch table
         j       spcl_\__MODE__\()handler           // jump to special handler dispatcher
 
+#endif // RVTEST_TSEE_BUILD
+
 //==============================================================================
 // RESTORE AND RETURN
 // Restores T1-T6 and sp from the save area, then xret to resume execution.
@@ -2692,6 +2756,7 @@ dispatch_\__MODE__\()spcl_excpt_handler:
         sret                                       // return from S/HS/VS-mode trap (uses sepc, restores SPP)
   .endif
 
+#ifndef RVTEST_TSEE_BUILD                         // the T-SEE takes no interrupt it does not fail on
 //==============================================================================
 // INTERRUPT HANDLER
 // Records xIP and, through the exception path's word 3-5 code, xtval (and with
@@ -3057,6 +3122,7 @@ excpt_\__MODE__\()hndlr_tbl:
         jr      T2
 
 .popsection                                          // end of .text.rvmodel section
+#endif // RVTEST_TSEE_BUILD
 
 .option pop
 .endm                                                 // end of RVTEST_TRAP_HANDLER
@@ -3149,6 +3215,7 @@ excpt_\__MODE__\()hndlr_tbl:
 .option push
 .option norvc                                    // all handler code must be uncompressed
 
+#ifndef RVTEST_TSEE_SPLIT                         // with tsee.S, the M-mode handler is the T-SEE's
 // ── Fast M-mode handler (mtvec) ─────────────────────────────────────────────
 // Align to the core's WARL mtvec BASE boundary so the prolog's write of the
 // handler address into mtvec survives.
@@ -3237,6 +3304,8 @@ fast_Mepc_mismatch:
         RVTEST_FAST_TRAP_FAILURE(CSR_MEPC, CSR_MCAUSE, CSR_MTVAL, CSR_MSTATUS, fast_Mepc_mismatch, sv_Mepc_str)
 fast_Mtval_mismatch:
         RVTEST_FAST_TRAP_FAILURE(CSR_MEPC, CSR_MCAUSE, CSR_MTVAL, CSR_MSTATUS, fast_Mtval_mismatch, sv_Mtval_str)
+
+#endif // RVTEST_TSEE_SPLIT
 
 #ifdef S_SUPPORTED
 // ── Fast S-mode handler (stvec) ─────────────────────────────────────────────
@@ -3442,7 +3511,9 @@ rvtest_\__MODE__\()end:                            // epilog is done for this mo
 
 .option push
 .option norvc
+#ifndef RVTEST_TSEE_BUILD                          // the T-SEE's own area stays local to tsee.S
 .global \__MODE__\()tramptbl_sv                    // make save area label global
+#endif
 
 \__MODE__\()tramptbl_sv:                           // TOP OF SAVE AREA — stored in xSCRATCH
 .rept (tramp_sz>>2)                                // trampoline save: space for original code (if xTVEC fixed)
@@ -3450,6 +3521,18 @@ rvtest_\__MODE__\()end:                            // epilog is done for this mo
 .endr
 
 \__MODE__\()save_area:                             // start of pointer/metadata section
+#ifdef RVTEST_TSEE_BUILD                           // the T-SEE does not know ACT's layout
+\__MODE__\()code_bgn_ptr:  .dword  0
+\__MODE__\()code_seg_sz:   .dword  0
+\__MODE__\()data_bgn_ptr:  .dword  0
+\__MODE__\()data_seg_sz:   .dword  0
+\__MODE__\()sig_bgn_ptr:   .dword  0
+\__MODE__\()sig_seg_sz:    .dword  0
+\__MODE__\()vmem_bgn_ptr:  .dword  0
+\__MODE__\()vmem_seg_sz:   .dword  0
+
+\__MODE__\()trap_sig:      .dword  0
+#else
 \__MODE__\()code_bgn_ptr:  .dword rvtest_code_begin                          // code segment begin address
 \__MODE__\()code_seg_sz:   .dword rvtest_code_end-rvtest_code_begin          // code segment size
 \__MODE__\()data_bgn_ptr:  .dword rvtest_data_begin                          // data segment begin address
@@ -3460,9 +3543,18 @@ rvtest_\__MODE__\()end:                            // epilog is done for this mo
 \__MODE__\()vmem_seg_sz:   .dword rvtest_code_end-rvtest_code_begin          // vmem size (default=code size)
 
 \__MODE__\()trap_sig:      .dword  trap_sigptr                               // current trap signature write ptr
+#endif
 \__MODE__\()satp_sv:       .dword 0                                          // saved xSATP value
 \__MODE__\()sved_shared:   .dword  0                                         // see sved_shared_off
+#ifdef RVTEST_TSEE_SPLIT
+.ifc \__MODE__ , M
+\__MODE__\()tentry_sv:     .dword  0                                         // ACT has no M-mode handler: tsee.S has it
+.else
 \__MODE__\()tentry_sv:     .dword  \__MODE__\()trampoline + actual_tramp_sz  // common entry point addr
+.endif
+#else
+\__MODE__\()tentry_sv:     .dword  \__MODE__\()trampoline + actual_tramp_sz  // common entry point addr
+#endif
 \__MODE__\()edeleg_sv:     .dword  0                                         // saved xEDELEG
 \__MODE__\()tvec_new:      .dword  0                                         // current xTVEC value (trampoline)
 \__MODE__\()tvec_save:     .dword  0                                         // original xTVEC before prolog

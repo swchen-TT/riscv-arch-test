@@ -159,6 +159,9 @@
     // An invalid action is an integration error. Restore its value, report it, and stop the test.
     addi    T3, T3, 2
   invisible_Minvalid_action:
+  #ifdef RVTEST_TSEE_BUILD
+    j       tsee_unexpected                      // reported as an unexpected illegal instruction
+  #else
     LA(a0, invisible_Minvalid_action_str)
     call    rvmodel_io_write_str
     mv      a0, T3
@@ -170,6 +173,7 @@
     call    rvmodel_io_write_str
     LA(T1, rvtest_fail_epilogs_mmode)
     jr      T1
+  #endif
 
   #ifdef H_SUPPORTED
   invisible_Mvirtual_instruction:

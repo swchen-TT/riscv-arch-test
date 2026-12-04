@@ -55,7 +55,13 @@ Finally, `rvmodel_boot` clears the trap counter and runs `RVTEST_INIT_REGS`, whi
 [[act-tsee-mapping]]
 === The Reference T-SEE and ACT's S-mode Runtime
 
-In the reference implementation, the T-SEE is `RVTEST_BOOT_TO_MMODE`, the `medeleg` and `mideleg` writes in `RVTEST_BOOT_TO_SMODE`, and the M-mode trap handler. ACT's S-mode runtime is the rest: the S/HS-mode and VS-mode trap handlers, the S-mode CSR initialization in `RVTEST_BOOT_TO_SMODE`, `RVTEST_BOOT_TO_UMODE`, and `RVTEST_INIT_REGS`. The reference boot code installs the runtime's S-mode and VS-mode trap handlers from M-mode before entry.
+The reference T-SEE is `tests/env/tsee.S`.  When the linker script defines a T-SEE region (`TSEE_BASE`), the hart implements S-mode, `STANDARD_SM_SUPPORTED` is defined, and the test does not boot to M-mode, the build assembles `tsee.S` as its own unit and links it with the test, passing `-DRVTEST_TSEE_SPLIT` to the test.  `tsee.S` boots the hart from `tsee_entry_point`: `RVMODEL_BOOT`, `RVMODEL_IO_INIT`, the M-mode CSR initialization of `RVTEST_BOOT_TO_MMODE`, its own M-mode trap handler, and the delegation of <<t-tsee-handoff-csrs>>.  It then enters the test in S-mode at `tsee_smode_entry_point`.  Its code and data are in `.text.tsee` and `.data.tsee`, which the linker script places in the T-SEE region.  It has its own expansions of `RVMODEL_IO_WRITE_STR` and `RVMODEL_HALT_FAIL`, and it defines `RVMODEL_DATA_SECTION`.
+
+ACT's S-mode runtime starts at `tsee_smode_entry_point`, in S-mode.  It installs the S/HS-mode and VS-mode trap handlers, initializes the S-mode CSRs (`RVTEST_SMODE_CSR_INIT`), switches to U-mode when the test does not boot to S-mode, and runs `RVTEST_INIT_REGS`.  Its data keeps an M-mode save area that holds only the trap-signature pointer and the code and data layout, which the S/HS-mode and VS-mode handlers read.
+
+`tsee.S` refers to the test only through `tsee_smode_entry_point` and, for ACT's calls, `rvtest_current_mode` and `rvtest_trap_areas`: the GOTO calls record the target mode and move the resume address between the test's code and its registered aliases.  A T-SEE for another test framework that does not serve ACT's calls needs neither.
+
+On other configurations, and for tests that boot to M-mode, the test builds the same code into itself, as before: `RVTEST_BEGIN` defines `tsee_entry_point`, and `rvmodel_boot` runs both the T-SEE's boot and the S-mode runtime's setup in M-mode before switching to S-mode or U-mode.
 
 === Framework Files
 

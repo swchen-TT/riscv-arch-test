@@ -9,6 +9,7 @@
 ##################################
 
 import importlib.resources
+import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -108,6 +109,29 @@ def _ref_model_sig_cmd(
 # ---------------------------------------------------------------------------
 
 
+_BOOT_TO_MMODE_RE = re.compile(r"^#define\s+BOOT_TO_MMODE\b", re.MULTILINE)
+
+
+def _boots_to_mmode(test_path: Path) -> bool:
+    """Whether the test boots to M-mode, where the M-mode trap handler is the test's own."""
+    return _BOOT_TO_MMODE_RE.search(test_path.read_text()) is not None
+
+
+def _tsee_split_source(config: Config, config_env_dir: Path, env_dir: Path) -> Path | None:
+    """Return tsee.S if this configuration links the reference T-SEE as its own unit.
+
+    That needs a T-SEE region in the linker script, S-mode, and a standard M-mode.
+    """
+    if not re.search(r"^\s*TSEE_BASE\s*=", config.linker_script.read_text(), re.MULTILINE):
+        return None
+    if not re.search(r"^#define\s+S_SUPPORTED\b", (config_env_dir / "rvtest_config.h").read_text(), re.MULTILINE):
+        return None
+    rvmodel_macros = (config.dut_include_dir / "rvmodel_macros.h").read_text()
+    if not re.search(r"^\s*#define\s+STANDARD_SM_SUPPORTED\b", rvmodel_macros, re.MULTILINE):
+        return None
+    return (env_dir / "tsee.S").absolute()
+
+
 def gen_compile_tasks(
     test_name: Path,
     test_metadata: TestMetadata,
@@ -122,6 +146,7 @@ def gen_compile_tasks(
     ref_model_inputs: tuple[Path, ...] = (),
     debug: bool = False,
     enable_experimental_extensions: bool = False,
+    tsee_source: Path | None = None,
 ) -> list[BuildTask]:
     """Generate BuildTasks for the compilation pipeline of a single test.
 
@@ -141,6 +166,8 @@ def gen_compile_tasks(
         c_runtime_sources: Runtime sources compiled into C tests.
         ref_model_inputs: Shared inputs for the reference model (e.g. sail.json for Sail).
         debug: Whether to generate debug output (objdumps, trace files, and trap reports).
+        tsee_source: The reference T-SEE (tsee.S) to link with a test that does not boot to M-mode,
+            or None to build the T-SEE into the test.
     """
     tasks: list[BuildTask] = []
 
@@ -189,6 +216,10 @@ def gen_compile_tasks(
     test_sources = [str(test_path)]
     if test_metadata.is_c_test:
         test_sources = [str(source) for source in c_runtime_sources] + test_sources
+    elif tsee_source is not None and not _boots_to_mmode(test_path):
+        # The test runs on the T-SEE as a separate unit (CTP "T-SEE Handoff to S-mode")
+        test_sources.append(str(tsee_source))
+        compile_prefix.append("-DRVTEST_TSEE_SPLIT")
     test_inputs = (test_path, *compile_inputs)
 
     if test_metadata.needs_signature:
@@ -615,6 +646,7 @@ def generate_build_plan(
     dut_headers = tuple(sorted(p.absolute() for p in config.dut_include_dir.iterdir() if p.suffix == ".h"))
     udb_headers = tuple(sorted(p.absolute() for p in (config_wkdir / "env").iterdir() if p.suffix == ".h"))
     compile_inputs = (*env_files, *dut_headers, *udb_headers, config.linker_script.absolute())
+    tsee_source = _tsee_split_source(config, config_wkdir / "env", env_dir)
 
     # Sail config affects reference model output.
     ref_model_inputs: tuple[Path, ...] = ()
@@ -644,6 +676,7 @@ def generate_build_plan(
                 ref_model_inputs,
                 debug,
                 enable_experimental_extensions,
+                tsee_source,
             )
         )
 
