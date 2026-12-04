@@ -68,7 +68,7 @@ Some `RVTEST` macros check if corresponding `RVMODEL` macros are defined and inv
 
 ACT's trap handlers serve an additional set of calls that change between privilege modes in a standard fashion.  This includes changing to M-mode.  The behavior in M-mode is only predictable if STANDARD_SM_SUPPORTED is true.
 
-ACT calls use the T-SBI calling convention, but they are not T-SBI calls.  The T-SBI reserves their operation codes (see <<tsbi-reserved>>).  Code outside ACT, including the RVMODEL macros, must not use them.
+ACT calls use the T-SBI calling convention and register usage (see <<tsbi-registers>>), but they are not T-SBI calls.  The T-SBI reserves their operation codes (see <<tsbi-reserved>>).  Code outside ACT, including the RVMODEL macros, must not use them.
 
 [[t-act-calls]]
 .ACT Calls
@@ -112,3 +112,5 @@ The following macros are defined in `tests/env/rvtest_tsbi.h` for developer conv
 * RVTEST_TSBI_SW: performs `sw a2, 0(a1)` with machine-mode privileges.  Used to write memory-mapped I/O such as `mtimecmp` or `msip`.
 * RVTEST_TSBI_SWP4: performs `sw a2, 4(a1)` with machine-mode privileges.  Used to write memory-mapped I/O such as `mtimecmph`.
 * RVTEST_TSBI_SD: performs `sd a2, 0(a1)` with machine-mode privileges.  Used to write memory-mapped I/O such as `mtimecmp` or `msip`. RV64 only.
+
+The `RVTEST_TSBI_*` macros clobber `a0`.  `RVTEST_TSBI_CSR_SET`, `RVTEST_TSBI_CSR_CLEAR`, and `RVTEST_TSBI_CSR_WRITE` also clobber `a1`, because they load `imm` into it.  The `+RVTEST_SET_*_INT*+` and `+RVTEST_CLR_*_INT*+` interrupt routines clobber `ra`, `a0`, `a1`, and `a2`.  All of these preserve the other registers.

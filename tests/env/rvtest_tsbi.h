@@ -22,7 +22,8 @@
 //   RVTEST_TSBI_ECALL_TEST              // ecall recorded in the trap signature, xEPC in a0
 //   RVTEST_TSBI_CSR_ACCESS 0x30002573   // read mstatus into a0
 //
-// CLOBBERS: a0 (operation code / return value), a1 (CSR_ACCESS argument only)
+// CLOBBERS: a0 (operation code / return value), and a1 in RVTEST_TSBI_CSR_SET/CLEAR/WRITE,
+//           which load their imm argument into a1
 // PRESERVES: all other registers
 // PRECONDITION: a0 must be non-zero (it always is during normal test execution)
 //==============================================================================
