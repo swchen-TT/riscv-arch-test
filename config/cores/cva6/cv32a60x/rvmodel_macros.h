@@ -1,5 +1,5 @@
 # rvmodel_macros.h
-# RVMODEL macro definitions for the OpenHW CVA6 cv32a65x, cv32a60x, and cv32a6_imac_sv32 cores
+# RVMODEL macro definitions for the OpenHW CVA6 cv32a65x and cv32a60x cores
 # SPDX-License-Identifier: Apache-2.0
 
 #ifndef _RVMODEL_MACROS_H
@@ -20,12 +20,12 @@
 # initializing custom state.
 //#define RVMODEL_BOOT
 
-// Custom RVMODEL_BOOT_TO_MMODE overrides default RVTEST_BOOT_TO_MMODE
-// if defined.  For most DUTs, the default should work and this macro
+// Custom RVMODEL_BOOT_TO_MMODE replaces the reference M-mode CSR
+// initialization if defined.  For most DUTs, the default should work and this macro
 // should not be defined.  If the DUT has no standard M-mode CSRs, do not
 // define STANDARD_SM_SUPPORTED.  If a nonconforming
-// M-mode is implemented, define this macro to set up the necessary
-// state in a fashion similar to RVTEST_BOOT_TO_MMODE.
+// M-mode is implemented, define this macro to initialize the M-mode CSRs
+// that the DUT implements.  The framework still installs its trap handlers.
 //#define RVMODEL_BOOT_TO_MMODE
 
 ##### TERMINATION #####
@@ -93,8 +93,6 @@
 
 ##### Machine Software Interrupts #####
 
-#ifdef UDB_MSI_INTR_IMPL
-#define RVMODEL_MSIP_ADDRESS      0x02000000
-#endif
+// cv32a60x and cv32a65x have no machine software interrupt (MSI_INTR_IMPL is false).
 
 #endif // _RVMODEL_MACROS_H
