@@ -77,7 +77,7 @@ This section applies to every T-SEE on a hart that implements S-mode, including 
 
 ==== M-mode State at Entry
 
-Each CSR below holds the listed value at entry, except for bits that are read-only and as noted below for `medeleg` and `mideleg`. The S-mode program can change some of these values later through T-SBI calls.
+Each CSR below holds the listed value at entry, except for bits that are read-only and as noted below for `medeleg` and `mideleg`. The S-mode program can change some of these values later through T-SBI calls, but not `medeleg` or `mideleg`.
 
 [[t-tsee-handoff-csrs]]
 .M-mode State at Entry
@@ -102,6 +102,8 @@ Each CSR below holds the listed value at entry, except for bits that are read-on
 On RV32, the high halves (`mstatush`, `menvcfgh`, `mstateen0h` to `mstateen3h`, and `stimecmph`) hold the corresponding bits of these values.
 
 For `medeleg` and `mideleg`, the requirement is the effect: each listed trap reaches the S-mode program. When a bit is read-only 0, or the T-SEE keeps it clear to check the trap first (see <<invisible-traps>>), the T-SEE forwards the trap to the S-mode program in software, as described in <<m-mode-dance>>.
+
+This delegation is fixed for the whole test. No T-SBI call changes `medeleg` or `mideleg`, and the S-mode program must not depend on changing them. A test that needs different delegation boots to M-mode and writes these CSRs directly.
 
 ==== Memory
 
