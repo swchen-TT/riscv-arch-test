@@ -260,15 +260,27 @@
 // using APLIC to trigger external interrupts
 // - writing source number to ADDR_SETIPNUM sets the interrupt pending
 // - writing source number to ADDR_CLRIPNUM clears the pending interrupt
-#define RVMODEL_SET_MEXT_INT(_R1, _R2) \
+// The _M flavors store to the APLIC directly. The others can run in any mode, possibly with address
+// translation on, so they store through T-SBI to the physical address: TSBI_SW stores a2 at a1.
+#define RVMODEL_SET_MEXT_INT_M(_R1, _R2) \
   li      _R1, ADDR_SETIPNUM; /* sets the interrupt to pending*/ \
   li      _R2, 1; \
   sw      _R2, 0(_R1); /* setting source 1 interrupt */
 
-#define RVMODEL_CLR_MEXT_INT(_R1, _R2) \
+#define RVMODEL_SET_MEXT_INT(_R1, _R2) \
+  li      a1, ADDR_SETIPNUM; \
+  li      a2, 1; \
+  li      a0, TSBI_SW; ecall /* setting source 1 interrupt */
+
+#define RVMODEL_CLR_MEXT_INT_M(_R1, _R2) \
   li      _R1, ADDR_CLRIPNUM; /* clear the pending interrupt*/ \
   li      _R2, 1; \
   sw      _R2, 0(_R1); /* clear source 1 interrupt */
+
+#define RVMODEL_CLR_MEXT_INT(_R1, _R2) \
+  li      a1, ADDR_CLRIPNUM; \
+  li      a2, 1; \
+  li      a0, TSBI_SW; ecall /* clear source 1 interrupt */
 
 #define CLINT_BASE_ADDRESS 0x02000000
 #define RVMODEL_MSIP_ADDRESS (CLINT_BASE_ADDRESS + 0x0)
@@ -279,15 +291,25 @@
 // - source 2 is delegated from the machine domain to the supervisor domain (see RVMODEL_BOOT)
 // - writing source number 2 to ADDR_S_SETIPNUM sets the interrupt pending
 // - writing source number 2 to ADDR_S_CLRIPNUM clears the pending interrupt
-#define RVMODEL_SET_SEXT_INT(_R1, _R2) \
+#define RVMODEL_SET_SEXT_INT_M(_R1, _R2) \
   li      _R1, ADDR_S_SETIPNUM; /* sets the interrupt to pending */ \
   li      _R2, 2; \
   sw      _R2, 0(_R1); /* setting source 2 interrupt */
 
-#define RVMODEL_CLR_SEXT_INT(_R1, _R2) \
+#define RVMODEL_SET_SEXT_INT(_R1, _R2) \
+  li      a1, ADDR_S_SETIPNUM; \
+  li      a2, 2; \
+  li      a0, TSBI_SW; ecall /* setting source 2 interrupt */
+
+#define RVMODEL_CLR_SEXT_INT_M(_R1, _R2) \
   li      _R1, ADDR_S_CLRIPNUM; /* clear the pending interrupt */ \
   li      _R2, 2; \
   sw      _R2, 0(_R1); /* clear source 2 interrupt */
+
+#define RVMODEL_CLR_SEXT_INT(_R1, _R2) \
+  li      a1, ADDR_S_CLRIPNUM; \
+  li      a2, 2; \
+  li      a0, TSBI_SW; ecall /* clear source 2 interrupt */
 
 ##### Sscofpmf #####
 

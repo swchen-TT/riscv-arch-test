@@ -2073,6 +2073,44 @@ tsbi_\__MODE__\()csr_access:
         bne     T2, T4, 11f                         // S/U CSR -> handle locally below
         j       tsbi_\__MODE__\()forward            // M-mode CSR -> forward to the M-mode handler
 11:
+#ifdef RVTEST_TSEE_SPLIT
+        // The T-SEE owns the CSRs that M-mode state can lock (CTP "CSR Calls"): forward them.
+        srli    T2, a0, 20                          // T2 = CSR address
+        LI(     T4, 0x14D)
+        beq     T2, T4, tsbi_\__MODE__\()forward
+        LI(     T4, 0x15D)
+        beq     T2, T4, tsbi_\__MODE__\()forward
+        LI(     T4, 0x24D)
+        beq     T2, T4, tsbi_\__MODE__\()forward
+        LI(     T4, 0x25D)
+        beq     T2, T4, tsbi_\__MODE__\()forward
+        LI(     T4, 0x10A)
+        beq     T2, T4, tsbi_\__MODE__\()forward
+        LI(     T4, 0x60A)
+        beq     T2, T4, tsbi_\__MODE__\()forward
+        LI(     T4, 0x61A)
+        beq     T2, T4, tsbi_\__MODE__\()forward
+        LI(     T4, 0x60C)
+        beq     T2, T4, tsbi_\__MODE__\()forward
+        LI(     T4, 0x61C)
+        beq     T2, T4, tsbi_\__MODE__\()forward
+        LI(     T4, 0x150)
+        beq     T2, T4, tsbi_\__MODE__\()forward
+        LI(     T4, 0x151)
+        beq     T2, T4, tsbi_\__MODE__\()forward
+        LI(     T4, 0x15C)
+        beq     T2, T4, tsbi_\__MODE__\()forward
+        LI(     T4, 0x250)
+        beq     T2, T4, tsbi_\__MODE__\()forward
+        LI(     T4, 0x251)
+        beq     T2, T4, tsbi_\__MODE__\()forward
+        LI(     T4, 0x25C)
+        beq     T2, T4, tsbi_\__MODE__\()forward
+        LI(     T4, 0x5A8)
+        beq     T2, T4, tsbi_\__MODE__\()forward
+        LI(     T4, 0x6A8)
+        beq     T2, T4, tsbi_\__MODE__\()forward
+#endif
         // S-mode or U-mode CSR, or sfence.vma: find and execute the approved instruction locally.
         j       tsbi_\__MODE__\()instr_dispatch
   .else
