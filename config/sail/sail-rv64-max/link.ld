@@ -28,8 +28,8 @@ SECTIONS
 
   .text.init   TSEE_BASE : { *(.text.init) } > ram
   .tsee . : { *(.text.tsee) *(.text.tsee.*) *(.data.tsee) *(.data.tsee.*) } > ram
-  ASSERT(. <= TSEE_BASE + TSEE_SIZE, "The T-SEE does not fit in TSEE_SIZE; increase tsee.size in test_config.yaml")
-  .text.rvtest TSEE_BASE + TSEE_SIZE : { *(.text.rvtest) *(.text.rvtest.*) } > ram
+  ASSERT(TSEE_SIZE == 0 || . <= TSEE_BASE + TSEE_SIZE, "The T-SEE does not fit in TSEE_SIZE; increase tsee.size in test_config.yaml")
+  .text.rvtest MAX(., TSEE_BASE + TSEE_SIZE) : { *(.text.rvtest) *(.text.rvtest.*) } > ram
 
   . = ALIGN(0x4000);
   .rodata . : { *(.rodata) *(.rodata.*) *(.srodata) *(.srodata.*) } > ram

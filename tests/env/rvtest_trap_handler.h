@@ -2218,7 +2218,14 @@ tsbi_\__MODE__\()instr_found:
 .ifc \__MODE__ , S
 tsbi_\__MODE__\()instr_not_found:
 #ifdef RVTEST_TSEE_SPLIT
-        j       tsbi_\__MODE__\()forward          // the T-SEE serves M-mode CSRs and fails the rest
+        // The S-mode program owns this CSR and cannot serve it: end the test here, because the
+        // T-SEE would forward the call straight back.
+        mv      a2, a0
+        LA(     a0, tsbi_instr_not_found_str)
+        call    rvmodel_io_write_str
+        LA(     a0, failstr)
+        call    rvmodel_io_write_str
+        call    rvmodel_halt_fail
 #endif
         // The epilogs read M-mode CSRs: switch to M-mode first. a2 keeps the encoding,
         // because the GOTO call passes its resume address in a1.
@@ -2240,7 +2247,19 @@ tsbi_\__MODE__\()instr_not_found:
 tsbi_Minstr_not_found:
 tsbi_instr_not_found:
 #ifdef RVTEST_TSEE_BUILD
-        j       tsee_bad_call
+        // A CSR call for a CSR below M-mode belongs to the S-mode program, which serves it for
+        // an HS-mode caller too. Anything else is unsupported.
+        andi    T3, a0, INSN_FIELD_OPCODE
+        li      T4, MATCH_CSRRW & INSN_FIELD_OPCODE
+        bne     T3, T4, tsee_bad_call
+        srli    T3, a0, 12
+        andi    T3, T3, 7
+        beqz    T3, tsee_bad_call
+        srli    T3, a0, 28
+        andi    T3, T3, 3                          // CSR address bits 9:8
+        li      T4, 3
+        beq     T3, T4, tsee_bad_call
+        j       tsee_forward_call
 #else
         // Requested instruction is not in the table: print the offending encoding and
         // terminate the simulation. Registers may be clobbered freely: this never returns.
