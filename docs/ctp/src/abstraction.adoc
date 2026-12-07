@@ -111,13 +111,13 @@ The T-SEE occupies the _T-SEE region_, from `TSEE_BASE` up to `TSEE_BASE + TSEE_
 * The S-mode program must not read, write or execute the T-SEE region. The T-SEE may make the region inaccessible to S-mode and U-mode, for example with PMP.
 * S-mode and U-mode can read, write and execute all main memory outside the T-SEE region. How the T-SEE grants this access, through PMP or otherwise, is not visible to the S-mode program, and the S-mode program must not depend on it. Tests that program PMP run in M-mode and take the PMP parameters from the UDB configuration.
 * Outside its region, the T-SEE writes main memory only to serve a T-SBI call.
-* `RVMODEL_HALT_*` and `RVMODEL_IO_*` run in the caller's mode, so the memory and devices that they access, such as `tohost` or a UART, are outside the T-SEE region. When address translation is active, the S-mode program maps them with virtual address equal to physical address.
+* The S-mode program does not access the devices that `RVMODEL_HALT_*` and `RVMODEL_IO_*` use, such as a UART, and does not map them. The T-SEE runs these macros for it (see <<tsee-console-halt>>). Data that the macros define with `RVMODEL_DATA_SECTION`, such as `tohost`, belongs to the T-SEE and lies in the T-SEE region.
 
 ==== After Entry
 
 * The S-mode program owns all S-mode, HS-mode and VS-mode state, including `stvec`, `sscratch`, `vstvec`, `vsscratch`, `hedeleg` and `hideleg`, and initializes each such CSR that it uses. The T-SEE may write these CSRs during boot. After entry, it accesses them only to forward a trap or to serve a call.
 * The T-SEE serves T-SBI calls made with `ecall` from HS-mode. `medeleg` delegates `ecall` from U-mode and VS-mode, so a T-SBI call from U-mode, VS-mode or VU-mode traps to the S-mode program. The S-mode program serves the call or forwards it to the T-SEE with its own `ecall`.
-* The S-mode program ends a test with `RVMODEL_HALT_PASS` or `RVMODEL_HALT_FAIL`, which may be called from any mode.
+* The S-mode program ends a test with TSBI_HALT and writes to the console with TSBI_PUTCHAR. It does not call `RVMODEL_HALT_*` or `RVMODEL_IO_*` below M-mode.
 
 [[rvmodel-macros]]
 === RVMODEL DUT-Specific Macros
@@ -146,10 +146,10 @@ The RVMODEL DUT-Specific Macros are given in <<t-rvmodel>>. The "Can Be Empty?" 
 |Macro|Description|Can be Empty?|Mode
 |RVMODEL_BOOT|Perform boot operations, such as turning on a phase-locked loop or DRAM controller or initializing custom state. Cannot clobber `x1`/`ra`, but any other registers may be trashed.|Empty or omitted if no boot operations are needed, or a separate DUT-specific executable is used for booting before loading and invoking the test ELF.| Machine
 |RVMODEL_BOOT_TO_MMODE|Replaces the reference M-mode boot (trap handler setup and M-mode CSR initialization) for a DUT with a custom M-mode that cannot run it. It must leave the trap handlers set up as the default does.|Omit for a standard M-mode, and for a DUT with no M-mode CSRs that leaves `STANDARD_SM_SUPPORTED` undefined. | Machine
-|RVMODEL_HALT_PASS|Terminate test with a pass indication.  When the test is run in simulation, this should end the simulation.|No | Any
-|RVMODEL_HALT_FAIL|Terminate test with a fail indication.  When the test is run in simulation, this should end the simulation.|No | Any
+|RVMODEL_HALT_PASS|Terminate test with a pass indication.  When the test is run in simulation, this should end the simulation.|No | Machine (see note)
+|RVMODEL_HALT_FAIL|Terminate test with a fail indication.  When the test is run in simulation, this should end the simulation.|No | Machine (see note)
 |RVMODEL_IO_INIT(_R1, _R2, _R3)|Initialization steps needed prior to writing to the console. _R1, _R2, and _R3 are temporary registers that may be trashed by the macro.|Empty or omitted if no I/O initialization is needed. | Machine
-|RVMODEL_IO_WRITE_STR(_R1, _R2, _R3, _STR_PTR)|Write a null-terminated ASCII string to the console, where _R1, _R2, and _R3 are temporary registers that may be trashed by the macro and _STR_PTR is a register containing the address of the first byte of the string.|If the console is unavailable and the user implements an alternate way to signal success (such as test bench reporting or colored LEDs controlled by RVMODEL_HALT). However, a console is required for certification. | Any
+|RVMODEL_IO_WRITE_STR(_R1, _R2, _R3, _STR_PTR)|Write a null-terminated ASCII string to the console, where _R1, _R2, and _R3 are temporary registers that may be trashed by the macro and _STR_PTR is a register containing the address of the first byte of the string.|If the console is unavailable and the user implements an alternate way to signal success (such as test bench reporting or colored LEDs controlled by RVMODEL_HALT). However, a console is required for certification. | Machine (see note)
 |RVMODEL_SET_MEXT_INT(_R1, _R2)|Sets the Machine External Interrupt `mip.MEIP` using platform-specific interrupt controller, if supported. _R1 and _R2 are temporary registers that may be trashed by the macro. Uses T-SBI if necessary to access controller from any privilege mode.|If machine external interrupts are not tested.| Any
 |RVMODEL_SET_MEXT_INT_M(_R1, _R2)|Sets the Machine External Interrupt `mip.MEIP` using platform-specific interrupt controller. _R1 and _R2 are temporary registers that may be trashed by the macro. Only runs in machine mode, so it is usable without making a T-SBI call. Leave undefined to use non-M version. Must be defined if RVMODEL_SET_MEXT_INT uses T-SBI.|If machine external interrupts are not tested. | Machine
 |RVMODEL_CLR_MEXT_INT(_R1, _R2)|Clears the Machine External Interrupt `mip.MEIP` using platform-specific interrupt controller. _R1 and _R2 are temporary registers that may be trashed by the macro. Uses T-SBI if necessary to access controller from any privilege mode.|If machine external interrupts are not supported.  | Any
@@ -209,7 +209,10 @@ To skip a type of access fault, do not define `RVMODEL_ACCESS_FAULT_ADDRESS`, an
 ====
 
 [NOTE]
-If a macro needs machine mode privileges to perform its function but might be called from any mode, it must use T-SBI calls for the accesses that need them.  For example, if RVMODEL_IO_WRITE_STR needs machine mode to access a UART, it writes the UART with TSBI_SW or TSBI_SD to the UART's physical address.  A macro must not switch to M-mode with an ACT call such as RVTEST_GOTO_MMODE: ACT calls are not part of the T-SBI, so a T-SEE need not serve them, and a T-SBI store does the same job.
+`RVMODEL_HALT_PASS`, `RVMODEL_HALT_FAIL` and `RVMODEL_IO_WRITE_STR` run in M-mode: in the T-SEE when it serves TSBI_HALT or TSBI_PUTCHAR, and in ACT's end-of-test code after it returns to M-mode. The T-SEE runs them inside its trap handler, so they must not make T-SBI calls. On a DUT that does not define `STANDARD_SM_SUPPORTED`, there is no trap handler, and they run in the mode of the test.
+
+[NOTE]
+If another macro needs machine mode privileges to perform its function but might be called from any mode, it must use T-SBI calls for the accesses that need them.  For example, if RVMODEL_SET_MSW_INT needs machine mode to access the `msip` register, it writes `msip` with TSBI_SW to its physical address.  A macro must not switch to M-mode with an ACT call such as RVTEST_GOTO_MMODE: ACT calls are not part of the T-SBI, so a T-SEE need not serve them, and a T-SBI store does the same job.
 
 [[m-mode-dance]]
 ==== The M-Mode Dance
@@ -377,10 +380,19 @@ The SBI is invoked with the `ecall` instruction.  The operation is passed in `a0
 |TSBI_SW|0x00c5a023|SW a2, 0(a1) - Store word to physical address in `a1` with machine-mode privileges.  Used to write memory-mapped I/O.
 |TSBI_SWP4|0x00c5a223|SW a2, 4(a1) - Store word to physical address in `a1`+4 with machine-mode privileges.  Used to write memory-mapped I/O.
 |TSBI_SD|0x00c5b023|SD a2, 0(a1) - Store doubleword to physical address in `a1` with machine-mode privileges.  Used to write memory-mapped I/O.  RV64 only
+|TSBI_HALT|0x00000006|Ends the test. `a1` = 0 reports a pass, and any other value reports a failure. The T-SEE runs `RVMODEL_HALT_PASS` or `RVMODEL_HALT_FAIL` in M-mode and does not return.
+|TSBI_PUTCHAR|0x00000007|Writes the character in bits 7:0 of `a1` to the console. The T-SEE copies the character into its own memory and runs `RVMODEL_IO_WRITE_STR` on the copy in M-mode.
 |TSBI_SFENCE_VMA|0x12000073|SFENCE.VMA x0, x0 - Flushes the address-translation caches.  Used by a U-mode test that sets `satp` with TSBI_CSR_WRITE and cannot execute `sfence.vma` itself.  Requires S-mode.
 |===
 
 For example, an S-mode program can request setting `mstatus.TW` with a CSR_SET call corresponding to `csrrs x0, mstatus, a1` (`a0` = 0x3005a073) with `a1` containing a 1 in bit 21 (the `TW` bit) and all other bits 0. The ACT trap handler implements this using an instruction table. If a custom M-mode does not implement `mstatus.TW`, it must emulate the behavior in some other way. Similarly, S-mode can read `mip` to `a0` with a CSR_READ call corresponding to `csrrs a0, mip, x0` (`a0` = 0x34402573).
+
+[[tsee-console-halt]]
+==== Console and Halt
+
+The S-mode program ends a test with TSBI_HALT and writes to the console with TSBI_PUTCHAR, one character per call. The T-SEE serves both calls in M-mode, where it accesses the console and halt devices by physical address without address translation.
+
+NOTE: The devices that `RVMODEL_HALT_*` and `RVMODEL_IO_WRITE_STR` use can be anywhere in the physical address space, including above the range that a translation mode can identity map, such as 2^38^ bytes for Sv39 or 2^32^ bytes for Sv32. If the S-mode program accessed them directly, it would have to map each device into every page table it uses, which is impossible for a device above that range. With these calls, it needs no knowledge of the devices. TSBI_PUTCHAR passes a character rather than a string pointer because a pointer would be a virtual address of the S-mode program, which the T-SEE cannot use without translation. Operation codes whose bits 1:0 are not 11 are not 32-bit instruction encodings, so these codes cannot collide with the calls that name an instruction.
 
 
 [[tsbi-reserved]]
