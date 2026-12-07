@@ -138,83 +138,128 @@
 #undef RVMODEL_TIMER_INT_SOON_DELAY
 #define RVMODEL_TIMER_INT_SOON_DELAY 5000 // Sail ticks once per instruction; T-SBI round trips in the *_INT_SOON macros cost up to ~1000 ticks
 
+// Each interrupt macro has an _M flavor, which stores to the Sail device directly, and a flavor
+// for any other mode, which may run with address translation on and so stores through T-SBI to
+// the physical address: TSBI_SW stores a2 at a1 (CTP "RVMODEL DUT-Specific Macros").
+
 #undef RVMODEL_SET_MEXT_INT
 #undef RVMODEL_SET_MEXT_INT_M
-#define RVMODEL_SET_MEXT_INT(_R1, _R2)        \
-  li _R1, (1 << 31) | (1 << 11);               \
-  li _R2, SAIL_SIG_ADDRESS;    \
-  sw _R1, 0(_R2)            ; /* Set MEXT interrupt */ \
-
+#define RVMODEL_SET_MEXT_INT_M(_R1, _R2) \
+  li _R1, (1 << 31) | (1 << 11); \
+  li _R2, SAIL_SIG_ADDRESS; \
+  sw _R1, 0(_R2); /* Set MEXT interrupt */
+#define RVMODEL_SET_MEXT_INT(_R1, _R2) \
+  li a2, (1 << 31) | (1 << 11); \
+  li a1, SAIL_SIG_ADDRESS; \
+  li a0, TSBI_SW; ecall /* Set MEXT interrupt */
 
 #undef RVMODEL_CLR_MEXT_INT
 #undef RVMODEL_CLR_MEXT_INT_M
-#define RVMODEL_CLR_MEXT_INT(_R1, _R2)        \
-  li _R1, (1 << 11);               \
-  li _R2, SAIL_SIG_ADDRESS;    \
-  sw _R1, 0(_R2)            ; /* Clear MEXT interrupt */ \
+#define RVMODEL_CLR_MEXT_INT_M(_R1, _R2) \
+  li _R1, (1 << 11); \
+  li _R2, SAIL_SIG_ADDRESS; \
+  sw _R1, 0(_R2); /* Clear MEXT interrupt */
+#define RVMODEL_CLR_MEXT_INT(_R1, _R2) \
+  li a2, (1 << 11); \
+  li a1, SAIL_SIG_ADDRESS; \
+  li a0, TSBI_SW; ecall /* Clear MEXT interrupt */
 
 #undef RVMODEL_SET_MSW_INT
 #undef RVMODEL_SET_MSW_INT_M
-#define RVMODEL_SET_MSW_INT(_R1, _R2)        \
-  li _R1, 1;                 \
-  li _R2, SAIL_MSIP_ADDRESS;              \
-  sw _R1, 0(_R2);
-
+#define RVMODEL_SET_MSW_INT_M(_R1, _R2) \
+  li _R1, 1; \
+  li _R2, SAIL_MSIP_ADDRESS; \
+  sw _R1, 0(_R2); /* Set MSIP */
+#define RVMODEL_SET_MSW_INT(_R1, _R2) \
+  li a2, 1; \
+  li a1, SAIL_MSIP_ADDRESS; \
+  li a0, TSBI_SW; ecall /* Set MSIP */
 
 #undef RVMODEL_CLR_MSW_INT
 #undef RVMODEL_CLR_MSW_INT_M
-#define RVMODEL_CLR_MSW_INT(_R1, _R2)        \
-  li _R2, SAIL_MSIP_ADDRESS;              \
-  sw zero, 0(_R2);
-
+#define RVMODEL_CLR_MSW_INT_M(_R1, _R2) \
+  li _R1, 0; \
+  li _R2, SAIL_MSIP_ADDRESS; \
+  sw _R1, 0(_R2); /* Clear MSIP */
+#define RVMODEL_CLR_MSW_INT(_R1, _R2) \
+  li a2, 0; \
+  li a1, SAIL_MSIP_ADDRESS; \
+  li a0, TSBI_SW; ecall /* Clear MSIP */
 
 
 ##### Supervisor Interrupts #####
 #undef RVMODEL_SET_SEXT_INT
 #undef RVMODEL_SET_SEXT_INT_M
-#define RVMODEL_SET_SEXT_INT(_R1, _R2)        \
-  li _R1, (1 << 31) | (1 << 9);               \
-  li _R2, SAIL_SIG_ADDRESS;    \
-  sw _R1, 0(_R2)            ; /* Set SEXT interrupt */ \
+#define RVMODEL_SET_SEXT_INT_M(_R1, _R2) \
+  li _R1, (1 << 31) | (1 << 9); \
+  li _R2, SAIL_SIG_ADDRESS; \
+  sw _R1, 0(_R2); /* Set SEXT interrupt */
+#define RVMODEL_SET_SEXT_INT(_R1, _R2) \
+  li a2, (1 << 31) | (1 << 9); \
+  li a1, SAIL_SIG_ADDRESS; \
+  li a0, TSBI_SW; ecall /* Set SEXT interrupt */
 
 #undef RVMODEL_CLR_SEXT_INT
 #undef RVMODEL_CLR_SEXT_INT_M
-#define RVMODEL_CLR_SEXT_INT(_R1, _R2)        \
-  li _R1, (1 << 9);               \
-  li _R2, SAIL_SIG_ADDRESS;    \
-  sw _R1, 0(_R2)            ; /* Clear SEXT interrupt */ \
+#define RVMODEL_CLR_SEXT_INT_M(_R1, _R2) \
+  li _R1, (1 << 9); \
+  li _R2, SAIL_SIG_ADDRESS; \
+  sw _R1, 0(_R2); /* Clear SEXT interrupt */
+#define RVMODEL_CLR_SEXT_INT(_R1, _R2) \
+  li a2, (1 << 9); \
+  li a1, SAIL_SIG_ADDRESS; \
+  li a0, TSBI_SW; ecall /* Clear SEXT interrupt */
 
 #undef RVMODEL_SET_SSW_INT
 #undef RVMODEL_SET_SSW_INT_M
-#define RVMODEL_SET_SSW_INT(_R1, _R2)        \
-  li _R1, (1 << 31) | (1 << 1);               \
-  li _R2, SAIL_SIG_ADDRESS;    \
-  sw _R1, 0(_R2)            ; /* Set SSW interrupt */ \
+#define RVMODEL_SET_SSW_INT_M(_R1, _R2) \
+  li _R1, (1 << 31) | (1 << 1); \
+  li _R2, SAIL_SIG_ADDRESS; \
+  sw _R1, 0(_R2); /* Set SSW interrupt */
+#define RVMODEL_SET_SSW_INT(_R1, _R2) \
+  li a2, (1 << 31) | (1 << 1); \
+  li a1, SAIL_SIG_ADDRESS; \
+  li a0, TSBI_SW; ecall /* Set SSW interrupt */
 
 #undef RVMODEL_CLR_SSW_INT
 #undef RVMODEL_CLR_SSW_INT_M
-#define RVMODEL_CLR_SSW_INT(_R1, _R2)        \
-  li _R1, (1 << 1);               \
-  li _R2, SAIL_SIG_ADDRESS;    \
-  sw _R1, 0(_R2)            ; /* Clear SSW interrupt */ \
+#define RVMODEL_CLR_SSW_INT_M(_R1, _R2) \
+  li _R1, (1 << 1); \
+  li _R2, SAIL_SIG_ADDRESS; \
+  sw _R1, 0(_R2); /* Clear SSW interrupt */
+#define RVMODEL_CLR_SSW_INT(_R1, _R2) \
+  li a2, (1 << 1); \
+  li a1, SAIL_SIG_ADDRESS; \
+  li a0, TSBI_SW; ecall /* Clear SSW interrupt */
 
 ##### Guest External Interrupts #####
 // Replaced only when the DUT defines them, so that check_defines.h still reports a DUT that has
 // GEILEN > 0 without them. The Sail config's extensions.H.geilen must match the DUT's GEILEN.
+// The framework passes _GEI, _R1 and _R2 in a0, a1 and a2, so the T-SBI flavors read _GEI first.
 #ifdef RVMODEL_SET_GUEST_EXT_INT
   #undef RVMODEL_SET_GUEST_EXT_INT
   #undef RVMODEL_SET_GUEST_EXT_INT_M
-  #define RVMODEL_SET_GUEST_EXT_INT(_GEI, _R1, _R2)        \
-    li _R1, (1 << 31);               \
-    or _R1, _R1, _GEI;               \
-    li _R2, SAIL_SIG_GUEST_ADDRESS;    \
-    sw _R1, 0(_R2)            ; /* Set hgeip bit _GEI */ \
+  #define RVMODEL_SET_GUEST_EXT_INT_M(_GEI, _R1, _R2) \
+    li _R1, (1 << 31); \
+    or _R1, _R1, _GEI; \
+    li _R2, SAIL_SIG_GUEST_ADDRESS; \
+    sw _R1, 0(_R2); /* Set hgeip bit _GEI */
+  #define RVMODEL_SET_GUEST_EXT_INT(_GEI, _R1, _R2) \
+    mv a2, _GEI; \
+    li a1, (1 << 31); \
+    or a2, a2, a1; \
+    li a1, SAIL_SIG_GUEST_ADDRESS; \
+    li a0, TSBI_SW; ecall /* Set hgeip bit _GEI */
 
   #undef RVMODEL_CLR_GUEST_EXT_INT
   #undef RVMODEL_CLR_GUEST_EXT_INT_M
-  #define RVMODEL_CLR_GUEST_EXT_INT(_GEI, _R1, _R2)        \
-    li _R2, SAIL_SIG_GUEST_ADDRESS;    \
-    sw _GEI, 0(_R2)            ; /* Clear hgeip bit _GEI */ \
+  #define RVMODEL_CLR_GUEST_EXT_INT_M(_GEI, _R1, _R2) \
+    li _R2, SAIL_SIG_GUEST_ADDRESS; \
+    sw _GEI, 0(_R2); /* Clear hgeip bit _GEI */
+  #define RVMODEL_CLR_GUEST_EXT_INT(_GEI, _R1, _R2) \
+    mv a2, _GEI; \
+    li a1, SAIL_SIG_GUEST_ADDRESS; \
+    li a0, TSBI_SW; ecall /* Clear hgeip bit _GEI */
 
 #endif
 
