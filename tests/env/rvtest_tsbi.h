@@ -204,4 +204,65 @@
   .option pop
 .endm
 
+
+// Mode switches for a caller that is known to run in HS-mode (S-mode without H). In a test linked
+// with the T-SEE (RVTEST_TSEE_SPLIT), ACT's S-mode runtime switches without a trap: the macro
+// jumps to rvtest_goto_from_hs with the operation code in a0 and the resume address in a1, as an
+// ecall would pass them. Without the T-SEE, it is the ecall form. Clobbers a0, a1 and a2.
+.macro RVTEST_GOTO_SMODE_FROM_HS
+#ifdef RVTEST_TSEE_SPLIT
+  .option push
+  .option norvc
+  auipc a1, 0                                    // a1 = resume address: the instruction after the jump
+  addi  a1, a1, 16
+  li   a0, TSBI_GOTO_SMODE
+  jal  x0, rvtest_goto_from_hs
+  .option pop
+#else
+  RVTEST_TSBI_GOTO_SMODE
+#endif
+.endm
+
+.macro RVTEST_GOTO_UMODE_FROM_HS
+#ifdef RVTEST_TSEE_SPLIT
+  .option push
+  .option norvc
+  auipc a1, 0                                    // a1 = resume address: the instruction after the jump
+  addi  a1, a1, 16
+  li   a0, TSBI_GOTO_UMODE
+  jal  x0, rvtest_goto_from_hs
+  .option pop
+#else
+  RVTEST_TSBI_GOTO_UMODE
+#endif
+.endm
+
+.macro RVTEST_GOTO_VSMODE_FROM_HS
+#ifdef RVTEST_TSEE_SPLIT
+  .option push
+  .option norvc
+  auipc a1, 0                                    // a1 = resume address: the instruction after the jump
+  addi  a1, a1, 16
+  li   a0, TSBI_GOTO_VSMODE
+  jal  x0, rvtest_goto_from_hs
+  .option pop
+#else
+  RVTEST_TSBI_GOTO_VSMODE
+#endif
+.endm
+
+.macro RVTEST_GOTO_VUMODE_FROM_HS
+#ifdef RVTEST_TSEE_SPLIT
+  .option push
+  .option norvc
+  auipc a1, 0                                    // a1 = resume address: the instruction after the jump
+  addi  a1, a1, 16
+  li   a0, TSBI_GOTO_VUMODE
+  jal  x0, rvtest_goto_from_hs
+  .option pop
+#else
+  RVTEST_TSBI_GOTO_VUMODE
+#endif
+.endm
+
 #endif // RVTEST_TSBI_H

@@ -310,6 +310,36 @@
   // Terminate the test with a failure message
   // Does not include any debug information.
   // Used for C tests that print their own failure messages inline.
+  #ifdef RVTEST_TSEE_SPLIT
+    // A mode switch from HS-mode without a trap (RVTEST_GOTO_*_FROM_HS): reproduce the entry of
+    // an ecall from S-mode into ACT's S-mode handler, which performs the switch and resumes at a1.
+    // a0 = operation, a1 = resume address. Clobbers a2.
+    rvtest_goto_from_hs:
+      LI(     a2, SSTATUS_SPIE)
+      csrc    sstatus, a2
+      csrrci  a2, sstatus, SSTATUS_SIE   // SIE = 0; a2 = old sstatus
+      andi    a2, a2, SSTATUS_SIE
+      slli    a2, a2, 4                  // SIE -> SPIE
+      csrs    sstatus, a2
+      LI(     a2, SSTATUS_SPP)
+      csrs    sstatus, a2                // trap from S-mode
+    #ifdef ZICFILP_SUPPORTED
+      LI(     a2, SSTATUS_SPELP)
+      csrc    sstatus, a2
+    #endif
+    #ifdef H_SUPPORTED
+      LI(     a2, HSTATUS_SPV)
+      csrc    hstatus, a2                // from HS-mode, not a guest
+    #endif
+      li      a2, CAUSE_SUPERVISOR_ECALL
+      csrw    scause, a2
+      csrw    stval, zero
+      csrw    sepc, a1
+      csrr    a2, stvec
+      andi    a2, a2, -4                 // exceptions enter at the stvec base
+      jr      a2
+  #endif
+
   .global rvtest_fail_summary
   rvtest_fail_summary:
     LA(a0, failstr)
@@ -1902,7 +1932,11 @@
 .macro RVTEST_BOOT_TO_UMODE
   // We arrive here in S-mode if S_SUPPORTED, else in M-mode.
   rvtest_boot_to_umode:
+  #ifdef S_SUPPORTED
+  RVTEST_GOTO_UMODE_FROM_HS // Boot into U-mode
+  #else
   RVTEST_TSBI_GOTO_UMODE // Boot into U-mode
+  #endif
   nop
 .endm
 

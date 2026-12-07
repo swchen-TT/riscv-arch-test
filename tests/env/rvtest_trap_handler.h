@@ -1310,13 +1310,16 @@ tsbi_\__MODE__\()dispatch:
         // copy into a T-register is needed.
 
 #ifdef RVTEST_TSEE_BUILD
-        // ACT's calls (codes 1-5 and RVTEST_SFENCE_VMA) belong to the S-mode program. A caller in
-        // HS-mode cannot avoid the ecall, so forward it there like a trap in the delegation set.
+        // ACT's calls (codes 1-5 and RVTEST_SFENCE_VMA) are not T-SBI calls, and a T-SEE serves none.
+        // RVTEST_TSEE_FORWARD_ACT_CALLS hands one from HS-mode to the S-mode program instead, until
+        // every HS-mode call site uses RVTEST_GOTO_*_FROM_HS.
+  #ifdef RVTEST_TSEE_FORWARD_ACT_CALLS
         addi    T4, a0, -1
         li      T2, 5
         bltu    T4, T2, tsee_forward_call
         LI(     T2, TSBI_SFENCE_VMA)
         beq     a0, T2, tsee_forward_call
+  #endif
         li      T2, TSBI_HALT
         beq     a0, T2, tsee_halt_call
         li      T2, TSBI_PUTCHAR
@@ -2259,14 +2262,7 @@ tsbi_\__MODE__\()instr_found:
 .ifc \__MODE__ , S
 tsbi_\__MODE__\()instr_not_found:
 #ifdef RVTEST_TSEE_SPLIT
-        // The S-mode program owns this CSR and cannot serve it: end the test here, because the
-        // T-SEE would forward the call straight back.
-        mv      a2, a0
-        LA(     a0, tsbi_instr_not_found_str)
-        call    rvmodel_io_write_str
-        LA(     a0, failstr)
-        call    rvmodel_io_write_str
-        call    rvmodel_halt_fail
+        j       tsbi_\__MODE__\()forward          // the T-SEE serves every CSR in its table, or ends the test
 #endif
         // The epilogs read M-mode CSRs: switch to M-mode first. a2 keeps the encoding,
         // because the GOTO call passes its resume address in a1.
@@ -2288,19 +2284,7 @@ tsbi_\__MODE__\()instr_not_found:
 tsbi_Minstr_not_found:
 tsbi_instr_not_found:
 #ifdef RVTEST_TSEE_BUILD
-        // A CSR call for a CSR below M-mode belongs to the S-mode program, which serves it for
-        // an HS-mode caller too. Anything else is unsupported.
-        andi    T3, a0, INSN_FIELD_OPCODE
-        li      T4, MATCH_CSRRW & INSN_FIELD_OPCODE
-        bne     T3, T4, tsee_bad_call
-        srli    T3, a0, 12
-        andi    T3, T3, 7
-        beqz    T3, tsee_bad_call
-        srli    T3, a0, 28
-        andi    T3, T3, 3                          // CSR address bits 9:8
-        li      T4, 3
-        beq     T3, T4, tsee_bad_call
-        j       tsee_forward_call
+        j       tsee_bad_call
 #else
         // Requested instruction is not in the table: print the offending encoding and
         // terminate the simulation. Registers may be clobbered freely: this never returns.
@@ -2325,17 +2309,6 @@ tsbi_instr_not_found:
 // its address is above the previous one.
 .set tsbi_csr_prev, -1
 .macro TSBI_CSR_INSTR_TABLE csr_addr
-#ifdef RVTEST_TSEE_BUILD
-  // The T-SEE serves M-mode CSRs, and the S-mode and hypervisor CSRs whose access from HS-mode
-  // an M-mode CSR can disable: stimecmp and vstimecmp (menvcfg.STCE), and the CSRs that
-  // mstateen0 controls (senvcfg, henvcfg, hstateen0, siselect/sireg/stopei and their VS
-  // forms, scontext and hcontext).
-  .if (((\csr_addr) >> 8) & 3) != 3
-    .if ((\csr_addr) != 0x14D) && ((\csr_addr) != 0x15D) && ((\csr_addr) != 0x24D) && ((\csr_addr) != 0x25D) && ((\csr_addr) != 0x10A) && ((\csr_addr) != 0x60A) && ((\csr_addr) != 0x61A) && ((\csr_addr) != 0x60C) && ((\csr_addr) != 0x61C) && ((\csr_addr) != 0x150) && ((\csr_addr) != 0x151) && ((\csr_addr) != 0x15C) && ((\csr_addr) != 0x250) && ((\csr_addr) != 0x251) && ((\csr_addr) != 0x25C) && ((\csr_addr) != 0x5A8) && ((\csr_addr) != 0x6A8)
-      .exitm
-    .endif
-  .endif
-#endif
   .if (\csr_addr) <= tsbi_csr_prev
         .error "T-SBI CSR table must be in ascending address order: TSBI_CSR_INSTR_TABLE\csr_addr is not above the CSR listed before it (list each CSR once, in address order)"
   .endif

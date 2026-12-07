@@ -11,6 +11,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #define RVTEST_TSEE_BUILD
+// Transitional: forward ACT calls from HS-mode to the S-mode program until every HS-mode call site
+// uses RVTEST_GOTO_*_FROM_HS. Leave undefined to end the test on them, as the spec requires.
+#ifndef RVTEST_TSEE_STRICT
+  #define RVTEST_TSEE_FORWARD_ACT_CALLS
+#endif
 #undef RVTEST_TSEE_SPLIT              // that describes the test this unit is linked with
 #include "riscv_arch_test.h"
 

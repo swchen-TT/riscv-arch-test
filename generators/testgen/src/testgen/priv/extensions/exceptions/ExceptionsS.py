@@ -73,9 +73,9 @@ def _generate_stvec_tests(test_data: TestData, mode_tag: str, priv_mode: int) ->
     ]
 
     if priv_mode == 1:
-        lines.append("RVTEST_TSBI_GOTO_SMODE")
+        lines.append("RVTEST_GOTO_SMODE_FROM_HS")
     elif priv_mode == 0:
-        lines.append("RVTEST_TSBI_GOTO_UMODE")
+        lines.append("RVTEST_GOTO_UMODE_FROM_HS")
 
     for name, word in (("zeros", "0x00000000"), ("ones", "0xFFFFFFFF")):
         lines.extend(
@@ -102,7 +102,7 @@ def _generate_xstatus_ie_tests(test_data: TestData, mode_tag: str, priv_mode: in
         tsbi_call(f"csrr x{save_reg}, mstatus"),
     ]
     if priv_mode == 0:
-        lines.append("RVTEST_TSBI_GOTO_UMODE")
+        lines.append("RVTEST_GOTO_UMODE_FROM_HS")
 
     for mie in (0, 1):
         for sie in (0, 1):
