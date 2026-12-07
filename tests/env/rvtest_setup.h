@@ -74,6 +74,17 @@
   // Start of test
   .global rvtest_code_begin
   rvtest_code_begin:
+  // The mode the test body starts in. Each mode switch macro updates it, so at RVTEST_CODE_END it
+  // holds the mode the body ends in, for straight-line test code.
+  #if defined(BOOT_TO_MMODE)
+    .set rvtest_body_mode, TSBI_GOTO_MMODE
+  #elif defined(BOOT_TO_SMODE)
+    .set rvtest_body_mode, TSBI_GOTO_SMODE
+  #elif defined(U_SUPPORTED)
+    .set rvtest_body_mode, TSBI_GOTO_UMODE
+  #else
+    .set rvtest_body_mode, TSBI_GOTO_MMODE
+  #endif
 
   .option pop
 .endm
@@ -175,7 +186,11 @@
       j       rvtest_fail_epilogs_mmode // already in M-mode after the switch above
     check_end_of_abnormal:
     #ifdef RVTEST_TSEE_SPLIT
-      RVTEST_TSBI_GOTO_SMODE
+      // Return to S-mode from the mode the test body ends in. From HS-mode there is nothing to do;
+      // from a lower mode the ecall goes to ACT's S-mode runtime, never to the T-SEE.
+      .if rvtest_body_mode != TSBI_GOTO_SMODE
+        RVTEST_TSBI_GOTO_SMODE
+      .endif
     #endif
   #endif
 

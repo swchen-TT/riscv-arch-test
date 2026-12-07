@@ -100,7 +100,7 @@ def access_cross(test_data: TestData, coverpoint: str, covergroup: str, mode: st
         if h_stce > m_stce:
             continue
         lines.extend(stce_tm(test_data, m_stce, h_stce, m_tm, h_tm, boot))
-        lines.extend([f"RVTEST_TSBI_GOTO_{mode.upper()}MODE"] if lower else [])
+        lines.extend([f"RVTEST_GOTO_{mode.upper()}MODE_FROM_HS"] if lower else [])
         for csr in csrs:
             bin_name = f"{csr}_mstce{m_stce}_hstce{h_stce}_mtm{m_tm}_htm{h_tm}"
             lines.extend(

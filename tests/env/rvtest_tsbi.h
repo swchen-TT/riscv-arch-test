@@ -45,6 +45,7 @@
   ecall                                          // trap to handler; handler sets MPP=M, mrets
   auipc x0, 0                                    // lpad 0: landing pad for the forwarded jr a0
   .option pop
+  .set rvtest_body_mode, TSBI_GOTO_MMODE   // the mode the code after this call runs in
 .endm
 
 // Switch to S-mode via T-SBI.
@@ -57,6 +58,7 @@
   li   a0, TSBI_GOTO_SMODE                      // a0 = 2 (GOTO_SMODE operation code)
   ecall                                          // trap to handler; handler sets MPP=S, mrets
   .option pop
+  .set rvtest_body_mode, TSBI_GOTO_SMODE   // the mode the code after this call runs in
 .endm
 
 // Switch to U-mode via T-SBI.
@@ -69,6 +71,7 @@
   li   a0, TSBI_GOTO_UMODE                      // a0 = 3 (GOTO_UMODE operation code)
   ecall                                          // trap to handler; handler sets MPP=U, mrets
   .option pop
+  .set rvtest_body_mode, TSBI_GOTO_UMODE   // the mode the code after this call runs in
 .endm
 
 // Test the ecall trap path via T-SBI. The handler records the ecall in the trap
@@ -190,6 +193,7 @@
   li   a0, TSBI_GOTO_VSMODE                     // a0 = 4 (GOTO_VSMODE operation code)
   ecall                                          // trap to handler; handler sets MPP=S, MPV=1, mrets
   .option pop
+  .set rvtest_body_mode, TSBI_GOTO_VSMODE   // the mode the code after this call runs in
 .endm
 
 // Switch to VU-mode via T-SBI. Requires hypervisor extension.
@@ -202,6 +206,7 @@
   li   a0, TSBI_GOTO_VUMODE                     // a0 = 5 (GOTO_VUMODE operation code)
   ecall                                          // trap to handler; handler sets MPP=U, MPV=1, mrets
   .option pop
+  .set rvtest_body_mode, TSBI_GOTO_VUMODE   // the mode the code after this call runs in
 .endm
 
 
@@ -218,6 +223,7 @@
   li   a0, TSBI_GOTO_SMODE
   jal  x0, rvtest_goto_from_hs
   .option pop
+  .set rvtest_body_mode, TSBI_GOTO_SMODE
 #else
   RVTEST_TSBI_GOTO_SMODE
 #endif
@@ -232,6 +238,7 @@
   li   a0, TSBI_GOTO_UMODE
   jal  x0, rvtest_goto_from_hs
   .option pop
+  .set rvtest_body_mode, TSBI_GOTO_UMODE
 #else
   RVTEST_TSBI_GOTO_UMODE
 #endif
@@ -246,6 +253,7 @@
   li   a0, TSBI_GOTO_VSMODE
   jal  x0, rvtest_goto_from_hs
   .option pop
+  .set rvtest_body_mode, TSBI_GOTO_VSMODE
 #else
   RVTEST_TSBI_GOTO_VSMODE
 #endif
@@ -260,6 +268,7 @@
   li   a0, TSBI_GOTO_VUMODE
   jal  x0, rvtest_goto_from_hs
   .option pop
+  .set rvtest_body_mode, TSBI_GOTO_VUMODE
 #else
   RVTEST_TSBI_GOTO_VUMODE
 #endif
