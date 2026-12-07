@@ -93,7 +93,7 @@
 // so an indirect jump among them (such as jr T1 to rvmodel_halt_fail) would otherwise
 // raise a software-check exception when a test left MLPE set.
 .macro RVTEST_MLPE_OFF
-  #if defined(ZICFILP_SUPPORTED) && defined(STANDARD_SM_SUPPORTED) // runs in M-mode only with the T-SEE
+  #if defined(ZICFILP_SUPPORTED) && defined(STANDARD_SM_SUPPORTED) && !defined(RVTEST_TSEE_SPLIT) // runs in M-mode
     LI(     T1, MSECCFG_MLPE)
     csrc    mseccfg, T1
   #endif
@@ -123,7 +123,9 @@
   // The checks and epilogs read M-mode CSRs. The test body and the default
   // unexpected-interrupt handlers can reach this point in any mode. Callers in
   // the M-mode trap handler use the _mmode entry (see rvtest_fail_epilogs).
-    #ifdef STANDARD_SM_SUPPORTED
+  // With tsee.S the test never enters M-mode: it switches to S-mode after the
+  // abnormal-exit checks below, which an S-mode handler can also reach.
+    #if defined(STANDARD_SM_SUPPORTED) && !defined(RVTEST_TSEE_SPLIT)
       RVTEST_TSBI_GOTO_MMODE
     #endif
   .p2align 2
@@ -172,6 +174,9 @@
       call rvmodel_io_write_str
       j       rvtest_fail_epilogs_mmode // already in M-mode after the switch above
     check_end_of_abnormal:
+    #ifdef RVTEST_TSEE_SPLIT
+      RVTEST_TSBI_GOTO_SMODE
+    #endif
   #endif
 
   #ifndef RVTEST_NOSIG
@@ -258,7 +263,7 @@
   .p2align 2
   rvtest_fail_epilogs:
     auipc   x0, 0                     // lpad 0
-    #ifdef STANDARD_SM_SUPPORTED
+    #if defined(STANDARD_SM_SUPPORTED) && !defined(RVTEST_TSEE_SPLIT)
       LA(T1, rvtest_current_mode)
       LREG T1, 0(T1)
       beqz T1, rvtest_fail_epilogs_mmode
@@ -269,6 +274,12 @@
     auipc   x0, 0                     // lpad 0
     RVTEST_MLPE_OFF
     LI(T5, 1)
+    #ifdef RVTEST_TSEE_SPLIT
+      // A failure can be reported from any mode, or from inside the S-mode handler, so halt
+      // through the T-SEE without restoring the trap setup.
+      LA(T1, rvmodel_halt_fail)
+      jr T1
+    #endif
 
   run_epilogs_body:
     #ifdef STANDARD_SM_SUPPORTED
@@ -475,8 +486,22 @@
   rvmodel_io_write_str:
     // a0 = string pointer; T1-T3 (x6-x8) are scratch. Clobbers ra.
     // Use rvmodel_io_write_str_c for C-ABI compatible version.
+  #ifdef RVTEST_TSEE_SPLIT
+    // The S-mode program prints through the T-SEE, one character per call (CTP "Console and Halt").
+    mv      T1, a0
+  1:
+    lbu     a1, 0(T1)
+    beqz    a1, 2f
+    li      a0, TSBI_PUTCHAR
+    ecall
+    addi    T1, T1, 1
+    j       1b
+  2:
+    ret
+  #else
     RVMODEL_IO_WRITE_STR(T1, T2, T3, a0)
     ret
+  #endif
 
   .global rvmodel_io_write_str_c
   rvmodel_io_write_str_c:
@@ -490,11 +515,23 @@
     ret
 
   rvmodel_halt_pass:
+  #ifdef RVTEST_TSEE_SPLIT
+    li      a1, 0
+    li      a0, TSBI_HALT
+    ecall
+  #else
     RVMODEL_HALT_PASS
+  #endif
     j . // Explicit non-returning tail if the macro returns (it should not)
 
   rvmodel_halt_fail:
+  #ifdef RVTEST_TSEE_SPLIT
+    li      a1, 1
+    li      a0, TSBI_HALT
+    ecall
+  #else
     RVMODEL_HALT_FAIL
+  #endif
     j . // Explicit non-returning tail if the macro returns (it should not)
 
   //////////////////////

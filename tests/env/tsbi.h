@@ -11,13 +11,10 @@
 // The result is returned in a0. Operation codes are 32-bit values. On RV64, a0 must
 // hold the code zero-extended.
 //
-// The handler dispatches in this order:
-//   1. a0 in [1, 5]: switch the caller to the privilege mode given by TSBI_GOTO_*.
-//   2. a0 == 0x73 (the ecall encoding): TSBI_ECALL_TEST.
-//   3. Otherwise, a0 is the encoding of an instruction for the handler to execute.
-//      The handler finds the encoding in a table of supported instructions and runs
-//      that copy, so it does not need self-modifying code.
-// An unsupported operation fails the test or returns TSBI_RESERVED_RET in a0.
+// Codes 1 to 5 and TSBI_SFENCE_VMA are ACT's calls, which ACT's own handlers serve.
+// TSBI_ECALL_TEST, TSBI_HALT and TSBI_PUTCHAR are small constants. Any other code is the
+// encoding of an instruction for the T-SEE to execute: a CSR access or a physical load or
+// store. The T-SEE ends the test on a call it does not serve (CTP "Unsupported Calls").
 
 // Privilege-mode switches.
 #define TSBI_GOTO_MMODE     0x00000001
@@ -26,8 +23,13 @@
 #define TSBI_GOTO_VSMODE    0x00000004
 #define TSBI_GOTO_VUMODE    0x00000005
 
-// Record the ecall in the trap signature and return with xEPC in a0.
+// Return past the ecall with its address in a0. The T-SEE records nothing.
 #define TSBI_ECALL_TEST     0x00000073
+
+// End the test: a1 = 0 passes, any other value fails. Does not return.
+#define TSBI_HALT           0x00000006
+// Write the character in a1[7:0] to the console.
+#define TSBI_PUTCHAR        0x00000007
 
 #define TSBI_SFENCE_VMA     0x12000073           // sfence.vma x0, x0: flush address-translation caches (requires S)
 

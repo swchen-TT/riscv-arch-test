@@ -489,7 +489,17 @@
   .ifc \__MODE__ , M
         beq     a0, T4, 1f                           // GOTO_UMODE: code region -> alias
   .else
+    #ifdef RVTEST_TSEE_SPLIT
+        bne     a0, T4, 10f
+        csrr    T4, CSR_SSTATUS
+        andi    T4, T4, SSTATUS_SPP
+        beqz    T4, 9f                               // U caller returning to U: already in the alias
+        li      T4, TSBI_GOTO_UMODE
+        j       11f                                  // HS caller entering U-mode: code region -> alias
+10:
+    #else
         beq     a0, T4, 9f                           // U caller returning to U: already in the alias
+    #endif
   .endif
         bgtu    a0, T4, 9f                           // VS/VU: not relocated
         csrr    T4, CSR_XEPC                         // GOTO_M/SMODE: alias -> code region
@@ -529,6 +539,25 @@
         add     T4, T4, T3
         csrw    CSR_XEPC, T4
   .endif
+  #ifdef RVTEST_TSEE_SPLIT
+  .ifc \__MODE__ , S
+        j       9f
+11:     csrr    T4, CSR_SATP                         // the M-mode half's code region -> alias, for GOTO_UMODE
+    #if (UDB_MXLEN==32)
+        bgez    T4, 9f
+    #else
+        srli    T4, T4, MODE_LSB
+        beqz    T4, 9f
+    #endif
+        csrr    T4, CSR_XEPC
+        sub     T4, T4, T2
+        LA(     T2, RVTEST_ACT_TRAP_AREAS)
+        LREG    T2, code_seg_siz(T2)
+        bgtu    T4, T2, 9f
+        add     T4, T4, T3
+        csrw    CSR_XEPC, T4
+  .endif
+  #endif
 9:
 #endif
 .endm
@@ -1280,10 +1309,24 @@ tsbi_\__MODE__\()dispatch:
         // never clobbered before its last use in this dispatch chain, so no
         // copy into a T-register is needed.
 
+#ifdef RVTEST_TSEE_BUILD
+        // ACT's calls (codes 1-5 and RVTEST_SFENCE_VMA) belong to the S-mode program. A caller in
+        // HS-mode cannot avoid the ecall, so forward it there like a trap in the delegation set.
+        addi    T4, a0, -1
+        li      T2, 5
+        bltu    T4, T2, tsee_forward_call
+        LI(     T2, TSBI_SFENCE_VMA)
+        beq     a0, T2, tsee_forward_call
+        li      T2, TSBI_HALT
+        beq     a0, T2, tsee_halt_call
+        li      T2, TSBI_PUTCHAR
+        beq     a0, T2, tsee_putchar_call
+#else
         // --- Check for GOTO_xMODE (a0 == 1..5) ---
         addi    T4, a0, -1                        // T4 = caller_a0 - 1 (maps [1..5] to [0..4])
         li      T2, 5                              // T2 = 5 (upper bound)
         bltu    T4, T2, tsbi_\__MODE__\()goto_mode // if (a0-1) < 5 -> a0 in [1..5] -> GOTO_xMODE dispatch
+#endif
 
         // --- Check for ECALL_TEST (a0 == 0x00000073) ---
         LI(     T2, TSBI_ECALL_TEST)              // T2 = 0x73 (ECALL_TEST operation code)
@@ -1458,6 +1501,92 @@ tsee_halt:
         call    rvmodel_halt_fail
         j       tsee_halt
 
+#ifdef RVTEST_TSEE_BUILD
+tsee_forward_call:                                  // an ACT call from HS-mode: hand it to the S-mode program
+        li      T5, CAUSE_SUPERVISOR_ECALL
+        csrr    T1, CSR_MSTATUS
+  #ifdef H_SUPPORTED
+    #if (UDB_MXLEN==32)
+        csrr    T2, CSR_MSTATUSH
+    #else
+        srli    T2, T1, 32
+    #endif
+  #endif
+        j       tsee_forward_hs
+
+tsee_halt_call:                                     // TSBI_HALT: a1 = 0 pass, else fail
+        bnez    a1, tsee_halt
+        call    rvmodel_halt_pass
+        j       tsee_halt
+
+tsee_putchar_call:                                  // TSBI_PUTCHAR: a1[7:0] = character
+        LA(     T1, tsee_call_save)
+        SREG    ra, 0(T1)
+        SREG    a1, REGWIDTH(T1)
+        SREG    a2, 2*REGWIDTH(T1)
+        LA(     a0, tsee_putchar_buf)
+        sb      a1, 0(a0)
+        sb      zero, 1(a0)
+        call    rvmodel_io_write_str
+        LA(     T1, tsee_call_save)
+        LREG    ra, 0(T1)
+        LREG    a1, REGWIDTH(T1)
+        LREG    a2, 2*REGWIDTH(T1)
+        csrr    T3, CSR_MEPC
+        addi    T3, T3, 4
+        csrw    CSR_MEPC, T3
+        j       resto_\__MODE__\()rtn
+#endif
+
+#ifdef RVTEST_TSEE_BUILD
+        // Fields reserved to the T-SEE (CTP "CSR Calls"). Called with jal T3 before a CSR call:
+        // a0 = operation, T4 = CSR address. Saves the caller's a1, which the dispatcher restores
+        // after the call, and clears the reserved fields from a1. For csrrw, a1 takes their
+        // current values instead, so the write leaves them unchanged. Uses T1, T2, T5.
+tsee_reserved_fields:
+        LA(     T1, tsee_csr_a1_save)
+        SREG    a1, 0(T1)
+        LI(     T2, CSR_MSTATUS)
+        beq     T4, T2, 1f
+        LI(     T2, CSR_MSECCFG)
+        beq     T4, T2, 2f
+  #if (UDB_MXLEN==32)
+        LI(     T2, CSR_MSTATUSH)
+        beq     T4, T2, 3f
+        LI(     T2, CSR_MSECCFGH)
+        beq     T4, T2, 4f
+  #endif
+        jr      T3
+  #if (UDB_MXLEN==32)
+1:      LI(     T5, MSTATUS_MIE | MSTATUS_MPIE | MSTATUS_MPP | MSTATUS_MPRV)
+        csrr    T1, CSR_MSTATUS
+        j       5f
+2:      LI(     T5, MSECCFG_MML | MSECCFG_MMWP | MSECCFG_RLB | MSECCFG_MLPE)
+        csrr    T1, CSR_MSECCFG
+        j       5f
+3:      LI(     T5, MSTATUSH_SBE | MSTATUSH_MBE | MSTATUSH_GVA | MSTATUSH_MPV | MSTATUSH_MPELP | MSTATUSH_MDT)
+        csrr    T1, CSR_MSTATUSH
+        j       5f
+4:      li      T5, 3                               // mseccfgh.PMM
+        csrr    T1, CSR_MSECCFGH
+  #else
+1:      LI(     T5, MSTATUS_MIE | MSTATUS_MPIE | MSTATUS_MPP | MSTATUS_MPRV | MSTATUS_SXL | MSTATUS_SBE | MSTATUS_MBE | MSTATUS_GVA | MSTATUS_MPV | MSTATUS_MPELP | MSTATUS_MDT)
+        csrr    T1, CSR_MSTATUS
+        j       5f
+2:      LI(     T5, MSECCFG_MML | MSECCFG_MMWP | MSECCFG_RLB | MSECCFG_MLPE | MSECCFG_PMM)
+        csrr    T1, CSR_MSECCFG
+  #endif
+5:      and     T1, T1, T5                          // the reserved fields' current values
+        not     T5, T5
+        and     a1, a1, T5                          // csrrs, csrrc: never set or clear a reserved field
+        srli    T2, a0, 12
+        andi    T2, T2, 7
+        addi    T2, T2, -1
+        bnez    T2, 6f
+        or      a1, a1, T1                          // csrrw: write back the current values
+6:      jr      T3
+#endif
+
 tsee_bad_call:                                      // unsupported T-SBI call: a0 = operation
         mv      a3, a0
         LA(     a1, tsee_fail_buf)
@@ -1505,6 +1634,15 @@ tsee_epc_str:   .string " mepc 0x"
 tsee_tval_str:  .string " mtval 0x"
 tsee_eol_str:   .string "\n"
 tsee_call_str:  .string "T-SEE: unsupported T-SBI call 0x"
+#ifdef RVTEST_TSEE_BUILD
+        .p2align 3
+tsee_call_save:
+        .space  3*8
+tsee_csr_a1_save:
+        .space  8
+tsee_putchar_buf:
+        .space  2
+#endif
         .popsection
 #endif // RVTEST_TSEE_ROLE
 
@@ -1695,6 +1833,10 @@ tsbi_\__MODE__\()goto_vu:
         addi    T3, T4, -CAUSE_USER_ECALL          // T3 = masked_cause - 8 (U-mode or VU-mode ecall = cause 8)
         beqz    T3, \__MODE__\()tsbi_candidate    // U-mode ecall -> T-SBI candidate
   .ifc \__MODE__ , S
+  #ifdef RVTEST_TSEE_SPLIT
+        addi    T3, T4, -CAUSE_SUPERVISOR_ECALL
+        beqz    T3, \__MODE__\()tsbi_candidate    // an ACT call from HS-mode, forwarded by the T-SEE
+  #endif
   #ifdef H_SUPPORTED
         // A guest's ecall arrives here as cause 10
         // HS-mode is the execution environment for VS and VU
@@ -1765,6 +1907,9 @@ tsbi_\__MODE__\()dispatch:
         j       tsbi_\__MODE__\()csr_access         // valid CSR encoding -> CSR_ACCESS
 
 tsbi_\__MODE__\()reserved:                        // Unrecognized SBI operation
+#ifdef RVTEST_TSEE_SPLIT
+        j       tsbi_\__MODE__\()forward          // the T-SEE decides; it ends the test if unsupported
+#endif
         li      a0, TSBI_RESERVED_RET              // a0 = -1 (error)
         csrr    T3, CSR_XEPC                        // T3 = sepc
         addi    T3, T3, 4                            // skip ecall
@@ -1786,9 +1931,13 @@ tsbi_\__MODE__\()goto_mode:
         bltu    a0, T2, tsbi_\__MODE__\()forward_goto // GOTO_M/S/U -> HS-mode resumes the caller
   .endif
         // a0 still holds the caller's operation code
+#ifdef RVTEST_TSEE_SPLIT
+        csrw    CSR_XEPC, a1                         // resume at the address the caller passed
+#else
         csrr    T4, CSR_XEPC                        // T4 = sepc (caller's ecall address)
         addi    T4, T4, 4                            // skip ecall
         csrw    CSR_XEPC, T4                         // sepc += 4
+#endif
   .ifc \__MODE__ , V
         li      T2, TSBI_GOTO_VSMODE                 // GOTO_VSMODE: return to the guest's supervisor mode
         beq     a0, T2, tsbi_\__MODE__\()goto_s
@@ -1797,7 +1946,11 @@ tsbi_\__MODE__\()goto_mode:
         TSBI_RELOCATE_EPC \__MODE__                  // move between code region and its alias if needed
 
         li      T2, TSBI_GOTO_MMODE                  // can't handle GOTO_MMODE from S-mode
+#ifdef RVTEST_TSEE_SPLIT
+        beq     a0, T2, tsbi_\__MODE__\()goto_m_split // a test that boots to S-mode never enters M-mode
+#else
         beq     a0, T2, tsbi_\__MODE__\()forward_goto_m // -> forward to M-mode; caller resumes in M
+#endif
 
         li      T2, TSBI_GOTO_SMODE                  // GOTO_SMODE: return to S-mode
         beq     a0, T2, tsbi_\__MODE__\()goto_s
@@ -1815,6 +1968,20 @@ tsbi_\__MODE__\()goto_mode:
         li      a0, TSBI_RESERVED_RET                // shouldn't reach here, return -1
         j       resto_\__MODE__\()rtn
   .endif
+
+#ifdef RVTEST_TSEE_SPLIT
+  .ifc \__MODE__ , S
+tsbi_\__MODE__\()goto_m_split:
+        LA(     a0, tsbi_goto_m_split_str)
+        call    rvmodel_io_write_str
+        LA(     a0, failstr)
+        call    rvmodel_io_write_str
+        call    rvmodel_halt_fail
+        .pushsection .data
+tsbi_goto_m_split_str: .string "RVTEST_GOTO_MMODE in a test that does not boot to M-mode\n"
+        .popsection
+  .endif
+#endif
 
 tsbi_\__MODE__\()goto_s:                          // Return to HS/S-mode (VS-mode for the VS handler) via sret
         LI(     T3, SSTATUS_SPP)                   // T3 = SPP bit mask (bit 8)
@@ -1971,6 +2138,11 @@ tsbi_\__MODE__\()instr_dispatch:
         andi    T3, T3, INSN_FIELD_FUNCT3 >> 12   // T3 = funct3
         beqz    T3, tsbi_\__MODE__\()instr_other  // sfence.vma -> tsbi_instr_table
         srli    T4, a0, 20                        // T4 = key = CSR address
+#ifdef RVTEST_TSEE_BUILD
+  .ifc \__MODE__ , M
+        jal     T3, tsee_reserved_fields           // a write leaves the T-SEE's own fields unchanged
+  .endif
+#endif
         li      T3, CSR_MSTATUS                   // mstatus is the most-used T-SBI CSR: go straight to its group
         bne     T4, T3, 6f
         la      T3, tsbi_csr_mstatus
@@ -2031,6 +2203,12 @@ tsbi_\__MODE__\()instr_found:
         SREG    ra, trap_sv_off+0*REGWIDTH(sp)  // save caller's ra
         jalr    ra, T2, 0                        // execute table instruction and return
         LREG    ra, trap_sv_off+0*REGWIDTH(sp)  // restore caller's ra
+#ifdef RVTEST_TSEE_BUILD
+  .ifc \__MODE__ , M
+        LA(     T3, tsee_csr_a1_save)
+        LREG    a1, 0(T3)                        // the caller's a1, if a reserved-field mask changed it
+  .endif
+#endif
         csrr    T3, CSR_XEPC                     // T3 = xepc
         addi    T3, T3, 4                        // skip past ecall
         csrw    CSR_XEPC, T3                     // xepc += 4
@@ -2039,10 +2217,14 @@ tsbi_\__MODE__\()instr_found:
 
 .ifc \__MODE__ , S
 tsbi_\__MODE__\()instr_not_found:
-        // The epilogs read M-mode CSRs: switch to M-mode first. a1 keeps the encoding.
-        mv      a1, a0
+#ifdef RVTEST_TSEE_SPLIT
+        j       tsbi_\__MODE__\()forward          // the T-SEE serves M-mode CSRs and fails the rest
+#endif
+        // The epilogs read M-mode CSRs: switch to M-mode first. a2 keeps the encoding,
+        // because the GOTO call passes its resume address in a1.
+        mv      a2, a0
         RVTEST_TSBI_GOTO_MMODE
-        mv      a0, a1
+        mv      a0, a2
         j       tsbi_instr_not_found
 .endif
 
@@ -2083,6 +2265,17 @@ tsbi_instr_not_found:
 // its address is above the previous one.
 .set tsbi_csr_prev, -1
 .macro TSBI_CSR_INSTR_TABLE csr_addr
+#ifdef RVTEST_TSEE_BUILD
+  // The T-SEE serves M-mode CSRs, and the S-mode and hypervisor CSRs whose access from HS-mode
+  // an M-mode CSR can disable: stimecmp and vstimecmp (menvcfg.STCE), and the CSRs that
+  // mstateen0 controls (senvcfg, henvcfg, hstateen0, siselect/sireg/stopei and their VS
+  // forms, scontext and hcontext).
+  .if (((\csr_addr) >> 8) & 3) != 3
+    .if ((\csr_addr) != 0x14D) && ((\csr_addr) != 0x15D) && ((\csr_addr) != 0x24D) && ((\csr_addr) != 0x25D) && ((\csr_addr) != 0x10A) && ((\csr_addr) != 0x60A) && ((\csr_addr) != 0x61A) && ((\csr_addr) != 0x60C) && ((\csr_addr) != 0x61C) && ((\csr_addr) != 0x150) && ((\csr_addr) != 0x151) && ((\csr_addr) != 0x15C) && ((\csr_addr) != 0x250) && ((\csr_addr) != 0x251) && ((\csr_addr) != 0x25C) && ((\csr_addr) != 0x5A8) && ((\csr_addr) != 0x6A8)
+      .exitm
+    .endif
+  .endif
+#endif
   .if (\csr_addr) <= tsbi_csr_prev
         .error "T-SBI CSR table must be in ascending address order: TSBI_CSR_INSTR_TABLE\csr_addr is not above the CSR listed before it (list each CSR once, in address order)"
   .endif

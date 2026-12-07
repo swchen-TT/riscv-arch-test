@@ -6,7 +6,7 @@
 // This file is assembled as its own unit and linked with a test that boots to S-mode or
 // U-mode. Its code and data go in .text.tsee and .data.tsee, which the linker script places
 // in the T-SEE region. It reaches the S-mode program only through tsee_smode_entry_point.
-// It also serves ACT's calls (GOTO_*), which read ACT's code-alias bookkeeping.
+// It serves no ACT call: it forwards an ACT call from HS-mode to the S-mode program.
 //
 // SPDX-License-Identifier: BSD-3-Clause
 
@@ -63,6 +63,10 @@ rvmodel_io_write_str:
   // a0 = string pointer; T1-T3 are scratch. Clobbers ra.
   RVMODEL_IO_WRITE_STR(T1, T2, T3, a0)
   ret
+
+rvmodel_halt_pass:
+  RVMODEL_HALT_PASS
+  j .
 
 rvmodel_halt_fail:
   RVMODEL_HALT_FAIL

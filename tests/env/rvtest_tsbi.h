@@ -23,7 +23,8 @@
 //   RVTEST_TSBI_CSR_ACCESS 0x30002573   // read mstatus into a0
 //
 // CLOBBERS: a0 (operation code / return value), and a1 in RVTEST_TSBI_CSR_SET/CLEAR/WRITE,
-//           which load their imm argument into a1
+//           which load their imm argument into a1, and in RVTEST_TSBI_GOTO_*, which pass the
+//           resume address in a1 (CTP "Mode Switches")
 // PRESERVES: all other registers
 // PRECONDITION: a0 must be non-zero (it always is during normal test execution)
 //==============================================================================
@@ -38,6 +39,8 @@
   .option push
   .p2align 2                                     // align the lpad below (c.nop padding if needed)
   .option norvc                                  // ensure consistent code size
+  auipc a1, 0                                    // a1 = resume address: the instruction after the ecall
+  addi  a1, a1, 16
   li   a0, TSBI_GOTO_MMODE                      // a0 = 1 (GOTO_MMODE operation code)
   ecall                                          // trap to handler; handler sets MPP=M, mrets
   auipc x0, 0                                    // lpad 0: landing pad for the forwarded jr a0
@@ -49,6 +52,8 @@
 .macro RVTEST_TSBI_GOTO_SMODE
   .option push
   .option norvc                                  // ensure consistent code size
+  auipc a1, 0                                    // a1 = resume address: the instruction after the ecall
+  addi  a1, a1, 16
   li   a0, TSBI_GOTO_SMODE                      // a0 = 2 (GOTO_SMODE operation code)
   ecall                                          // trap to handler; handler sets MPP=S, mrets
   .option pop
@@ -59,6 +64,8 @@
 .macro RVTEST_TSBI_GOTO_UMODE
   .option push
   .option norvc                                  // ensure consistent code size
+  auipc a1, 0                                    // a1 = resume address: the instruction after the ecall
+  addi  a1, a1, 16
   li   a0, TSBI_GOTO_UMODE                      // a0 = 3 (GOTO_UMODE operation code)
   ecall                                          // trap to handler; handler sets MPP=U, mrets
   .option pop
@@ -178,6 +185,8 @@
 .macro RVTEST_TSBI_GOTO_VSMODE
   .option push
   .option norvc                                  // ensure consistent code size
+  auipc a1, 0                                    // a1 = resume address: the instruction after the ecall
+  addi  a1, a1, 16
   li   a0, TSBI_GOTO_VSMODE                     // a0 = 4 (GOTO_VSMODE operation code)
   ecall                                          // trap to handler; handler sets MPP=S, MPV=1, mrets
   .option pop
@@ -188,6 +197,8 @@
 .macro RVTEST_TSBI_GOTO_VUMODE
   .option push
   .option norvc                                  // ensure consistent code size
+  auipc a1, 0                                    // a1 = resume address: the instruction after the ecall
+  addi  a1, a1, 16
   li   a0, TSBI_GOTO_VUMODE                     // a0 = 5 (GOTO_VUMODE operation code)
   ecall                                          // trap to handler; handler sets MPP=U, MPV=1, mrets
   .option pop
