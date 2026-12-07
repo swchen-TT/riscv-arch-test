@@ -438,7 +438,7 @@ A served call has the effect of the CSR instruction executed in M-mode, except t
 [cols="2, 1, 4", options=header]
 |===
 |CSR|Condition|What a lower-mode test uses it for
-|`mstatus`|Always|TW, TVM and TSR change which instructions S-mode and U-mode may execute.  SBE, UBE, SXL and UXL, where writable, change how S-mode and U-mode run.
+|`mstatus`|Always|TW, TVM and TSR change which instructions S-mode and U-mode may execute.
 |`mie`, `mip`|Always|Injecting S-level interrupts through the writable bits of `mip`, and reading and enabling interrupts, including M-level interrupts that a test leaves pending without taking them.
 |`mcounteren`|Always|Which counters S-mode can read.
 |`mcountinhibit`|If implemented|Starting and stopping the counters that S-mode and U-mode read.
@@ -470,6 +470,7 @@ A served call has the effect of the CSR instruction executed in M-mode, except t
 |===
 |CSR|Fields|Reason
 |`mstatus`|MIE, MPIE, MPP, MPV, GVA, MPRV, MDT, MPELP, MBE|The T-SEE's own trap and execution state.
+|`mstatus`|SXL, SBE|The XLEN and endianness of the S-mode program, which the handoff fixes (see <<t-tsee-handoff-csrs>>).  S-mode changes UXL and UBE through `sstatus`.
 |`mseccfg`|MML, MMWP, RLB, MLPE, PMM|M-mode memory protection, landing pads and pointer masking.
 |===
 
