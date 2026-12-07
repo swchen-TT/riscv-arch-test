@@ -1965,6 +1965,9 @@ tsbi_\__MODE__\()goto_mode:
         beq     a0, T2, tsbi_\__MODE__\()goto_vu
     #endif
 
+#ifdef RVTEST_TSEE_SPLIT
+        j       tsbi_\__MODE__\()goto_m_split       // a switch this hart cannot make, such as to VS without H
+#endif
         li      a0, TSBI_RESERVED_RET                // shouldn't reach here, return -1
         j       resto_\__MODE__\()rtn
   .endif
@@ -1978,7 +1981,7 @@ tsbi_\__MODE__\()goto_m_split:
         call    rvmodel_io_write_str
         call    rvmodel_halt_fail
         .pushsection .data
-tsbi_goto_m_split_str: .string "RVTEST_GOTO_MMODE in a test that does not boot to M-mode\n"
+tsbi_goto_m_split_str: .string "Mode switch that the S-mode runtime cannot make (RVTEST_GOTO_MMODE in a test that does not boot to M-mode, or a guest mode without H)\n"
         .popsection
   .endif
 #endif
