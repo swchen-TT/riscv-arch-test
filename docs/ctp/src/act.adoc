@@ -105,6 +105,19 @@ NOTE: RVTEST_SFENCE_VMA is an ACT call rather than a T-SBI call because an M-mod
 
 NOTE: The ACT S/HS and VS-mode trap handlers implement the same calls, and the T-SBI calls. These handlers belong to ACT's S-mode runtime, not the T-SEE (see <<tsee-handoff>>).  Each trap handler performs the request if possible at the current privilege level, or else makes another `ecall` to pass the request up the privilege chain if necessary.  For example, RVTEST_GOTO_MMODE is always passed up the chain.  A CSR access to S-mode CSRs is handled by the S-mode handler, while a CSR access to M-mode received by the S-mode handler is passed up to the M-mode handler by an `ecall` with unchanged arguments.
 
+[[act-tsbi-csrs]]
+=== CSRs That ACT's Tests Access Through T-SBI
+
+This section is informative.  It records which CSRs ACT's generated tests and runtime access through T-SBI calls, measured from the generated tests.  <<tsbi-csrs>> defines which CSRs a T-SEE must serve.
+
+M-mode CSRs, which the T-SEE serves::
+`mstatus`, `mie`, `mip`, `mcounteren`, `mcountinhibit`, `menvcfg`, `menvcfgh`, `mstateen0h`, `mseccfg`, `mhpmevent3` to `mhpmevent31` and their high halves, `mhpmcounter3` to `mhpmcounter31` and their high halves, `tselect`, `tdata1` to `tdata3`, `tinfo`, `tcontrol`, `mcontext` and `mhartid`.  The RVMODEL macros of the in-tree AIA configurations also access `mtopei`.
+
+Other CSRs, which ACT's S-mode runtime serves for U-mode, VS-mode and VU-mode callers::
+`sstatus`, `sie`, `sip`, `scounteren`, `senvcfg`, `satp`, `stval`, `stimecmp`, `stimecmph`, `scontext`, `vsstatus`, `vstval`, `hstatus`, `hcounteren`, `henvcfg`, `hideleg`, `hie`, `hip`, `htval`, `hvip`, `hcontext`, `vsiselect` and `vstopei`.
+
+Every M-mode CSR in the list is required, or is accessed by a DUT's own RVMODEL macros, so a T-SEE that serves the required set runs ACT's tests.  ACT does not use every required CSR or field.  For example, its tests do not write `mstatus`.TVM or TSR from S-mode, because ACT's S-mode trap handler would then trap on its own `sret`, and they do not use `mvien` or `mvip`.  Another test framework can.
+
 === Call Macros
 
 The following macros are defined in `tests/env/rvtest_tsbi.h` for developer convenience to make T-SBI calls and ACT calls.  They are not required.  The header depends only on `tsbi.h`.

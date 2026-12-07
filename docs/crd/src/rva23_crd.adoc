@@ -123,13 +123,13 @@ The M-mode trap handler requirements to support invisible traps and undelegable 
 
 === T-SBI Control of M-mode CSRs
 
-The T-SBI specifies calls to the T-SEE that enable the test program
-to achieve the same effect as accessing any M-mode CSR — as
+The T-SBI lets a test program achieve the same effect as accessing any M-mode CSR — as
 defined in Sm1p13 — that can affect the behavior
 of lower-privilege modes or provide essential information, even if the DUT does not implement that CSR.
+The CTP's T-SBI chapter defines which M-mode CSRs every T-SEE must serve.
+The tables below record what the RVA23 certification tests use.
 
-These CSRs and memory-mapped I/O registers that need to be accessible by the T-SEE
-are:
+The RVA23 tests access these CSRs and memory-mapped I/O registers through the T-SEE:
 
 [options=header]
 [cols="1,5"]
@@ -157,7 +157,7 @@ fields are out of scope because they do not relate to RVA23 features.
 | `mtime` | Must be readable to find the current time to set timer interrupts.
 |===
 
-The T-SEE does not need to access the equivalent of the following M-mode CSRs/fields:
+The RVA23 tests do not access the equivalent of the following M-mode CSRs/fields through the T-SEE:
 
 [options=header]
 [cols="1,5"]

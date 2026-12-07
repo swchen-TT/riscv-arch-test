@@ -366,10 +366,12 @@ On harts that implement S-mode, the DUT configuration declares the T-SEE region 
 tsee:
   base: 0x80000000  # TSEE_BASE
   size: 0x10000     # TSEE_SIZE
+  csrs: [mcycle]    # optional CSRs that the T-SEE serves
 ----
 
 * `base` (`TSEE_BASE`): the start of the region. The region must contain `tsee_entry_point`, which is usually the reset address.
 * `size` (`TSEE_SIZE`): the size of the region in bytes. It is an upper bound on the T-SEE's code and data, not their actual size.
+* `csrs` (optional): the optional M-mode CSRs that the T-SEE serves, by name (see <<tsbi-csrs>>).  Omit it if the T-SEE serves only the required CSRs.
 
 Both values must be multiples of 4 KiB, so that the S-mode program can leave the region out of its page tables.
 
@@ -413,6 +415,66 @@ The T-SBI is invoked with the `ecall` instruction.  The operation is passed in `
 
 For example, an S-mode program can request setting `mstatus.TW` with a CSR_SET call corresponding to `csrrs x0, mstatus, a1` (`a0` = 0x3005a073) with `a1` containing a 1 in bit 21 (the `TW` bit) and all other bits 0. The ACT trap handler implements this using an instruction table. If a custom M-mode does not implement `mstatus.TW`, it must emulate the behavior in some other way. Similarly, S-mode can read `mip` to `a0` with a CSR_READ call corresponding to `csrrs a0, mip, x0` (`a0` = 0x34402573).
 
+[[tsbi-csrs]]
+==== CSR Calls
+
+The four CSR calls can name any CSR.  This section defines which CSRs a T-SEE serves.  Three questions have separate answers: which CSRs a T-SEE _can_ serve, which it _must_ serve, and which a particular test suite uses.  The first two are part of the interface and are defined here.  The third is not: <<act-tsbi-csrs>> records it for ACT's tests.
+
+The T-SEE serves only M-mode CSRs, those whose number has bits 9:8 equal to 11.  A caller in HS-mode accesses the other CSRs directly.  For a caller in U-mode, VS-mode or VU-mode, the S-mode program serves a call for any CSR that HS-mode can access, and forwards a call for an M-mode CSR to the T-SEE.
+
+Each M-mode CSR is in one of three sets:
+
+* *Required.*  Every T-SEE serves the CSRs in <<t-tsbi-required-csrs>> whose condition the DUT's UDB configuration meets.  It also serves every M-mode CSR that the DUT's own RVMODEL macros access through T-SBI calls.  A test framework may use these on any DUT.
+* *Excluded.*  No T-SEE serves the CSRs in <<t-tsbi-excluded-csrs>>.  The T-SEE depends on them, or the handoff fixes their values.
+* *Optional.*  A T-SEE may serve any other M-mode CSR.  A test framework uses one only if the DUT configuration lists it in `tsee.csrs` (see <<tsee-region-config>>).
+
+A call for a CSR that is neither required nor listed is unsupported (see <<tsbi-unsupported>>).
+
+A served call has the effect of the CSR instruction executed in M-mode, except that a write leaves the fields in <<t-tsbi-reserved-fields>> unchanged, because the T-SEE owns them.  A read returns every field.  On a DUT whose custom M-mode lacks a required CSR or field, the T-SEE produces the same effect on the lower privilege modes in another way.  On RV32, a required CSR's high half (such as `menvcfgh` for `menvcfg`) is required too.
+
+[[t-tsbi-required-csrs]]
+.Required CSRs
+[options=header]
+[cols="2, 1, 4", options=header]
+|===
+|CSR|Condition|What a lower-mode test uses it for
+|`mstatus`|Always|TW, TVM and TSR change which instructions S-mode and U-mode may execute.  SBE, UBE, SXL and UXL, where writable, change how S-mode and U-mode run.
+|`mie`, `mip`|Always|Injecting S-level interrupts through the writable bits of `mip`, and reading and enabling interrupts, including M-level interrupts that a test leaves pending without taking them.
+|`mcounteren`|Always|Which counters S-mode can read.
+|`mcountinhibit`|If implemented|Starting and stopping the counters that S-mode and U-mode read.
+|`mhpmevent3` to `mhpmevent31`, `mhpmcounter3` to `mhpmcounter31`|Each implemented counter (Zihpm)|Selecting the events that `hpmcounter3` to `hpmcounter31` count, and, with Sscofpmf, setting up counter-overflow interrupts.
+|`menvcfg`|Sm1p12 or later|Enabling the S-mode and U-mode features that it controls, such as Svpbmt, Svadu, Sstc, Zicbom, Zicboz, Zicfilp, Zicfiss and pointer masking.
+|`mstateen0` to `mstateen3`|Smstateen|Granting S-mode and U-mode access to state.
+|`mseccfg`|Zkr|SSEED and USEED, which grant S-mode and U-mode access to `seed`.
+|`mvien`, `mvip`|Smaia|Injecting and routing S-level interrupts.
+|`tselect`, `tdata1`, `tdata2`, `tdata3`, `tinfo`, `tcontrol`, `mcontext`|Sdtrig, each if implemented|Configuring triggers that fire in S-mode and U-mode.
+|`mhartid`|Always|Identifying the hart.  Read only.
+|===
+
+[[t-tsbi-excluded-csrs]]
+.Excluded CSRs
+[options=header]
+[cols="2, 3", options=header]
+|===
+|CSR|Reason
+|`mtvec`, `mscratch`, `mepc`, `mcause`, `mtval`, `mtval2`, `mtinst`|The T-SEE's trap handling.
+|`mnscratch`, `mnepc`, `mncause`, `mnstatus`|The T-SEE's NMI handling (Smrnmi).
+|`medeleg`, `mideleg`|Fixed after the handoff (see <<tsee-handoff>>).
+|`pmpcfg0` to `pmpcfg15`, `pmpaddr0` to `pmpaddr63`|The T-SEE's memory protection, which the S-mode program does not see (see <<tsee-region>>).
+|===
+
+[[t-tsbi-reserved-fields]]
+.Fields Reserved to the T-SEE
+[options=header]
+[cols="1, 2, 3", options=header]
+|===
+|CSR|Fields|Reason
+|`mstatus`|MIE, MPIE, MPP, MPV, GVA, MPRV, MDT, MPELP, MBE|The T-SEE's own trap and execution state.
+|`mseccfg`|MML, MMWP, RLB, MLPE, PMM|M-mode memory protection, landing pads and pointer masking.
+|===
+
+NOTE: The required set follows one rule rather than one test suite's needs: an S-mode program can reach, through the T-SEE, every piece of M-mode state that changes how S-mode, U-mode, VS-mode or VU-mode behave or that they cannot otherwise observe.  A test suite uses a subset of it.  The excluded set keeps the T-SEE working and the handoff state fixed.  The optional set lets a T-SEE serve more, for example `misa` or `mcycle`, without every framework having to depend on it.
+
 [[tsee-console-halt]]
 ==== Console and Halt
 
@@ -435,7 +497,7 @@ Operations 0x00000001 to 0x00000005 and 0x12000073 are reserved for ACT's calls 
 [[tsbi-unsupported]]
 ==== Unsupported Calls
 
-A test framework chooses its calls from the configuration.  It makes only the calls that <<t-tsbi>> defines, and only for CSRs that the T-SEE serves.  It does not probe the T-SEE to find out which calls it serves.
+A test framework chooses its calls from the configuration.  It makes only the calls that <<t-tsbi>> defines, and only for CSRs that the T-SEE serves (see <<tsbi-csrs>>).  It does not probe the T-SEE to find out which calls it serves.
 
 A call outside that set is an error in the test.  This includes a reserved operation, an operation code that names an instruction not in <<t-tsbi>>, a CSR call that is not one of the four forms in <<t-tsbi>>, and a CSR call for a CSR that the T-SEE does not serve.  The T-SEE ends the test: it prints the operation code with `RVMODEL_IO_WRITE_STR` and halts with `RVMODEL_HALT_FAIL`.  It does not return to the caller.
 
