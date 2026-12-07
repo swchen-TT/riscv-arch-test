@@ -126,7 +126,7 @@ The T-SEE occupies the _T-SEE region_, from `TSEE_BASE` up to `TSEE_BASE + TSEE_
 
 After entry, the T-SEE handles each trap that reaches M-mode in one of three ways:
 
-. A call: an `ecall` from HS-mode.  The T-SEE serves the T-SBI call in `a0`, as <<t-tsbi>> defines.
+. A call: an `ecall` from HS-mode.  The T-SEE serves the T-SBI call in `a0`, as <<t-tsbi>> defines, or ends the test if it does not serve that call (see <<tsbi-unsupported>>).
 . A trap in the delegation set: an exception whose bit is set in the `medeleg` value of <<t-tsee-handoff-csrs>>, or an interrupt whose bit is set in the `mideleg` value.  Such a trap reaches M-mode only when the bit is read-only 0 or the T-SEE keeps it clear to check the trap first (see <<invisible-traps>>).  The T-SEE forwards it to the S-mode program, as described in <<m-mode-dance>>, unless it emulates the instruction.
 . Any other trap is unexpected and ends the test.  The T-SEE halts with `RVMODEL_HALT_FAIL`.  It should first print `mcause`, `mepc` and `mtval` with `RVMODEL_IO_WRITE_STR`.  This includes a trap that the T-SEE takes while it serves a call, an M-level interrupt, and an `ecall` from M-mode.
 
@@ -387,7 +387,7 @@ The test must implement a custom _Test Supervisor Binary Interface_ (T-SBI) prov
 
 The ratified SBI compiles into a ~1MB OpenSBI firmware binary, which is unnecessarily large to load with every test.  Moreover, the SBI calling convention uses `a7` and `a6`, which are not available on RV32E.  Therefore, T-SBI is a lighter-weight implementation with a custom calling convention that is incompatible with the ratified SBI.
 
-The T-SBI is invoked with the `ecall` instruction.  The operation is passed in `a0`.  Arguments, if any, are passed in `a1` and `a2`.  A result, if any, is returned in `a0`; otherwise `a0` is unspecified after the call.  A T-SBI call preserves all other registers, including `a1` and `a2`.  Values of `a0` not listed below are reserved.
+The T-SBI is invoked with the `ecall` instruction.  The operation is passed in `a0`.  Arguments, if any, are passed in `a1` and `a2`.  A result, if any, is returned in `a0`; otherwise `a0` is unspecified after the call.  A T-SBI call preserves all other registers, including `a1` and `a2`.  Values of `a0` not listed below are reserved (see <<tsbi-reserved>> and <<tsbi-unsupported>>).
 
 [[t-tsbi]]
 .T-SBI Calls
@@ -432,3 +432,13 @@ NOTE: The devices that `RVMODEL_HALT_*` and `RVMODEL_IO_WRITE_STR` use can be an
 
 Operations 0x00000001 to 0x00000005 and 0x12000073 are reserved for ACT's calls (see <<act-calls>>).  They are not T-SBI calls, and code outside ACT must not use them.  ACT's own handlers serve them: its S-mode runtime, and its M-mode trap handler in tests that boot to M-mode (see <<act-mode-switch>>).  A T-SEE does not serve them, and a DUT that replaces the reference T-SEE does not need to.
 
+[[tsbi-unsupported]]
+==== Unsupported Calls
+
+A test framework chooses its calls from the configuration.  It makes only the calls that <<t-tsbi>> defines, and only for CSRs that the T-SEE serves.  It does not probe the T-SEE to find out which calls it serves.
+
+A call outside that set is an error in the test.  This includes a reserved operation, an operation code that names an instruction not in <<t-tsbi>>, a CSR call that is not one of the four forms in <<t-tsbi>>, and a CSR call for a CSR that the T-SEE does not serve.  The T-SEE ends the test: it prints the operation code with `RVMODEL_IO_WRITE_STR` and halts with `RVMODEL_HALT_FAIL`.  It does not return to the caller.
+
+An S-mode program that receives a call from U-mode, VS-mode or VU-mode that it does not serve itself forwards the call to the T-SEE unchanged, so that a call has the same result from every mode.
+
+NOTE: When a test framework's configuration and the T-SEE disagree, a defined result makes the run fail instead of continuing with a wrong value.  Ending the test, rather than returning an error code, keeps calls free of a status result that every caller would have to check.
