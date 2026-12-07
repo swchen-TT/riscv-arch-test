@@ -92,10 +92,10 @@ ACT calls use the T-SBI calling convention and register usage (see <<tsbi-regist
 
 A mode switch is served by the software that owns the more privileged of the caller's mode and the target mode:
 
-* Between S-mode and U-mode, between HS-mode and VS-mode or VU-mode, and between VS-mode and VU-mode: ACT's S-mode runtime.  A caller in HS-mode needs no trap: the call macro writes `sepc`, `sstatus.SPP` and `hstatus.SPV` and executes `sret`.  A caller in U-mode, VS-mode or VU-mode makes an `ecall`, which `medeleg` delegates to the S-mode runtime, and the handler does the same.  The VS-mode handler serves a switch between VS-mode and VU-mode itself.
+* Between S-mode and U-mode, between HS-mode and VS-mode or VU-mode, and between VS-mode and VU-mode: ACT's S-mode runtime.  A caller in U-mode, VS-mode or VU-mode makes an `ecall`, which `medeleg` delegates to the S-mode runtime.  A caller in HS-mode makes the same `ecall`, which reaches the T-SEE, and the T-SEE forwards it to the S-mode runtime (see <<tsbi-call-owner>>).  The handler writes `sepc`, `sstatus.SPP` and `hstatus.SPV` and executes `sret`.  The VS-mode handler serves a switch between VS-mode and VU-mode itself.
 * To or from M-mode: ACT's M-mode trap handler, in a test that boots to M-mode.  That handler belongs to the test, not to a T-SEE.  A test that boots to S-mode or U-mode does not enter M-mode.  It reaches M-mode state through T-SBI calls.
 
-A T-SEE serves none of these calls.
+A T-SEE serves none of these calls.  It forwards them from HS-mode to the S-mode program.
 
 The handler resumes the caller at the address in `a1`: it writes `a1` to `xepc` and returns with `xret`.  The `RVTEST_TSBI_GOTO_*` macros pass the address of the instruction after the call, which is correct when the caller's mode and the target mode map the code at the same address.  A test that runs code at a different address in the target mode passes that address instead.
 
@@ -110,13 +110,13 @@ NOTE: The ACT S/HS and VS-mode trap handlers implement the same calls, and the T
 
 This section is informative.  It records which CSRs ACT's generated tests and runtime access through T-SBI calls, measured from the generated tests.  <<tsbi-csrs>> defines which CSRs a T-SEE must serve.
 
-M-mode CSRs, which the T-SEE serves::
-`mstatus`, `mie`, `mip`, `mcounteren`, `mcountinhibit`, `menvcfg`, `menvcfgh`, `mstateen0h`, `mseccfg`, `mhpmevent3` to `mhpmevent31` and their high halves, `mhpmcounter3` to `mhpmcounter31` and their high halves, `tselect`, `tdata1` to `tdata3`, `tinfo`, `tcontrol`, `mcontext` and `mhartid`.  The RVMODEL macros of the in-tree AIA configurations also access `mtopei`.
+CSRs that the T-SEE serves::
+`mstatus`, `mie`, `mip`, `mcounteren`, `mcountinhibit`, `menvcfg`, `menvcfgh`, `mstateen0h`, `mseccfg`, `mhpmevent3` to `mhpmevent31` and their high halves, `mhpmcounter3` to `mhpmcounter31` and their high halves, `tselect`, `tdata1` to `tdata3`, `tinfo`, `tcontrol`, `mcontext` and `mhartid`, and `stimecmp`, `stimecmph`, `senvcfg`, `henvcfg`, `scontext`, `hcontext`, `vsiselect` and `vstopei`, which an M-mode CSR can make inaccessible to HS-mode.  The RVMODEL macros of the in-tree AIA configurations also access `mtopei`.
 
-Other CSRs, which ACT's S-mode runtime serves for U-mode, VS-mode and VU-mode callers::
-`sstatus`, `sie`, `sip`, `scounteren`, `senvcfg`, `satp`, `stval`, `stimecmp`, `stimecmph`, `scontext`, `vsstatus`, `vstval`, `hstatus`, `hcounteren`, `henvcfg`, `hideleg`, `hie`, `hip`, `htval`, `hvip`, `hcontext`, `vsiselect` and `vstopei`.
+Other CSRs, which ACT's S-mode runtime serves::
+`sstatus`, `sie`, `sip`, `scounteren`, `satp`, `stval`, `vsstatus`, `vstval`, `hstatus`, `hcounteren`, `hideleg`, `hie`, `hip`, `htval` and `hvip`.
 
-Every M-mode CSR in the list is required, or is accessed by a DUT's own RVMODEL macros, so a T-SEE that serves the required set runs ACT's tests.  ACT does not use every required CSR or field.  For example, its tests do not write `mstatus`.TVM or TSR from S-mode, because ACT's S-mode trap handler would then trap on its own `sret`, and they do not use `mvien` or `mvip`.  Another test framework can.
+Every CSR that the T-SEE serves in the list is required, or is accessed by a DUT's own RVMODEL macros, so a T-SEE that serves the required set runs ACT's tests.  ACT does not use every required CSR or field.  For example, its tests do not write `mstatus`.TVM or TSR from S-mode, because ACT's S-mode trap handler would then trap on its own `sret`, and they do not use `mvien` or `mvip`.  Another test framework can.
 
 === Call Macros
 

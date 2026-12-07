@@ -126,7 +126,7 @@ The T-SEE occupies the _T-SEE region_, from `TSEE_BASE` up to `TSEE_BASE + TSEE_
 
 After entry, the T-SEE handles each trap that reaches M-mode in one of three ways:
 
-. A call: an `ecall` from HS-mode.  The T-SEE serves the T-SBI call in `a0`, as <<t-tsbi>> defines, or ends the test if it does not serve that call (see <<tsbi-unsupported>>).
+. A call: an `ecall` from HS-mode.  The T-SEE serves a call that it owns, as <<t-tsbi>> defines.  It forwards a call that the S-mode program owns to the S-mode program, as described in <<tsbi-call-owner>>.  It ends the test on any other call (see <<tsbi-unsupported>>).
 . A trap in the delegation set: an exception whose bit is set in the `medeleg` value of <<t-tsee-handoff-csrs>>, or an interrupt whose bit is set in the `mideleg` value.  Such a trap reaches M-mode only when the bit is read-only 0 or the T-SEE keeps it clear to check the trap first (see <<invisible-traps>>).  The T-SEE forwards it to the S-mode program, as described in <<m-mode-dance>>, unless it emulates the instruction.
 . Any other trap is unexpected and ends the test.  The T-SEE halts with `RVMODEL_HALT_FAIL`.  It should first print `mcause`, `mepc` and `mtval` with `RVMODEL_IO_WRITE_STR`.  This includes a trap that the T-SEE takes while it serves a call, an M-level interrupt, and an `ecall` from M-mode.
 
@@ -375,7 +375,7 @@ tsee:
 
 Both values must be multiples of 4 KiB, so that the S-mode program can leave the region out of its page tables.
 
-ACT passes both values to the linker as the absolute symbols `TSEE_BASE` and `TSEE_SIZE` (`--defsym`). The linker script places all T-SEE sections inside the region and asserts that they fit. It places the S-mode program's sections outside the region. It does not define the two values itself.
+ACT passes both values to the linker as the absolute symbols `TSEE_BASE` and `TSEE_SIZE` (`--defsym`). The linker script places all T-SEE sections inside the region and asserts that they fit. It places the S-mode program's sections outside the region. It does not set the two values, but it may give them defaults with `PROVIDE` so that it also links a configuration without a region.
 
 NOTE: The region is declared in `test_config.yaml`, not in the linker script, because it describes the platform and the T-SEE rather than ACT's section layout. Another test framework builds its own image with its own linker script, and it reads the region from the configuration without parsing a linker script. `TSEE_SIZE` is fixed in advance for two reasons. A test generator that randomizes addresses allocates memory before it links the test, so it must know which memory the T-SEE uses. And with a fixed region, the addresses of the S-mode program's code and data do not depend on the size of the T-SEE, so a DUT-specific T-SEE does not move test data relative to the reference build. The `.text.rvmodel` placement rule in <<linker-script>> exists for the same reason.
 
@@ -420,11 +420,11 @@ For example, an S-mode program can request setting `mstatus.TW` with a CSR_SET c
 
 The four CSR calls can name any CSR.  This section defines which CSRs a T-SEE serves.  Three questions have separate answers: which CSRs a T-SEE _can_ serve, which it _must_ serve, and which a particular test suite uses.  The first two are part of the interface and are defined here.  The third is not: <<act-tsbi-csrs>> records it for ACT's tests.
 
-The T-SEE serves only M-mode CSRs, those whose number has bits 9:8 equal to 11.  A caller in HS-mode accesses the other CSRs directly.  For a caller in U-mode, VS-mode or VU-mode, the S-mode program serves a call for any CSR that HS-mode can access, and forwards a call for an M-mode CSR to the T-SEE.
+The T-SEE serves M-mode CSRs, those whose number has bits 9:8 equal to 11, and the S-mode and hypervisor CSRs in <<t-tsbi-required-csrs>>, which an M-mode CSR can make inaccessible to HS-mode.  The S-mode program serves a call for any other CSR that HS-mode can access, from any caller (see <<tsbi-call-owner>>).
 
-Each M-mode CSR is in one of three sets:
+Each CSR that the T-SEE serves is in one of three sets:
 
-* *Required.*  Every T-SEE serves the CSRs in <<t-tsbi-required-csrs>> whose condition the DUT's UDB configuration meets.  It also serves every M-mode CSR that the DUT's own RVMODEL macros access through T-SBI calls.  A test framework may use these on any DUT.
+* *Required.*  Every T-SEE serves the CSRs in <<t-tsbi-required-csrs>> whose condition the DUT's UDB configuration meets, whether or not HS-mode can access them at the time of the call.  It also serves every M-mode CSR that the DUT's own RVMODEL macros access through T-SBI calls.  A test framework may use these on any DUT.
 * *Excluded.*  No T-SEE serves the CSRs in <<t-tsbi-excluded-csrs>>.  The T-SEE depends on them, or the handoff fixes their values.
 * *Optional.*  A T-SEE may serve any other M-mode CSR.  A test framework uses one only if the DUT configuration lists it in `tsee.csrs` (see <<tsee-region-config>>).
 
@@ -449,6 +449,8 @@ A served call has the effect of the CSR instruction executed in M-mode, except t
 |`mvien`, `mvip`|Smaia|Injecting and routing S-level interrupts.
 |`tselect`, `tdata1`, `tdata2`, `tdata3`, `tinfo`, `tcontrol`, `mcontext`|Sdtrig, each if implemented|Configuring triggers that fire in S-mode and U-mode.
 |`mhartid`|Always|Identifying the hart.  Read only.
+|`stimecmp`, `vstimecmp`|Sstc, and H for `vstimecmp`|Setting the timer compare while `menvcfg.STCE` is 0, when HS-mode cannot access it.
+|`senvcfg`, `henvcfg`, `hstateen0`, `siselect`, `sireg`, `stopei`, `vsiselect`, `vsireg`, `vstopei`, `scontext`, `hcontext`|Smstateen, each if implemented|Accessing the CSR while `mstateen0` denies HS-mode access to it.
 |===
 
 [[t-tsbi-excluded-csrs]]
@@ -490,10 +492,27 @@ NOTE: The devices that `RVMODEL_HALT_*` and `RVMODEL_IO_WRITE_STR` use can be an
 * A T-SBI call clobbers only `a0`.  It preserves all other registers, including `a1` and `a2`.  A T-SEE that replaces the reference trap handler must meet this rule, because the tests keep values in `a1` and `a2` across T-SBI calls.
 * An RVMODEL macro may clobber `a0`, `a1`, `a2`, and its register arguments, unless its description in <<t-rvmodel>> says otherwise.  It must preserve all other registers, including `ra`, because the tests call RVMODEL macros from routines that return with `ret`, and some of those routines run inside the trap handler.
 
+[[tsbi-call-owner]]
+==== Who Serves a Call
+
+Each call has one owner, which serves it from every mode:
+
+* The T-SEE owns TSBI_ECALL_TEST, TSBI_HALT, TSBI_PUTCHAR, the physical loads and stores, and the CSR calls for the CSRs that it serves (see <<tsbi-csrs>>).
+* The S-mode program owns the CSR calls for the other CSRs that HS-mode can access, and the operations reserved for its own calls (for ACT, see <<tsbi-reserved>>).
+
+A call reaches its owner in at most one step:
+
+* From U-mode, VS-mode or VU-mode, the `ecall` traps to the S-mode program, because `medeleg` delegates it.  The S-mode program serves a call that it owns and forwards any other call to the T-SEE unchanged with its own `ecall`.
+* From HS-mode, the `ecall` traps to the T-SEE.  The T-SEE serves a call that it owns and forwards a call that the S-mode program owns to it as a trap, in the same way that it forwards a trap in the delegation set (see <<m-mode-dance>>): `scause` is 9 (environment call from S-mode), `sepc` is the address of the `ecall`, and `a0` to `a2` are unchanged.
+
+An owner that cannot serve a call that it owns ends the test (see <<tsbi-unsupported>>).  It does not pass the call on, so a call never goes back and forth between the two.
+
+NOTE: A caller cannot always choose how to make a call based on its mode.  A call macro does not know the mode it runs in, and shared code runs in several modes.  For example, ACT's H tests write `hideleg` with one CSR call from code that runs in HS-mode, in VS-mode and VU-mode, and in M-mode, and ACT's mode switches are macros that run in any mode.  Routing each call to its owner lets any code make any call from any mode.
+
 [[tsbi-reserved]]
 ==== Reserved Operations
 
-Operations 0x00000001 to 0x00000005 and 0x12000073 are reserved for ACT's calls (see <<act-calls>>).  They are not T-SBI calls, and code outside ACT must not use them.  ACT's own handlers serve them: its S-mode runtime, and its M-mode trap handler in tests that boot to M-mode (see <<act-mode-switch>>).  A T-SEE does not serve them, and a DUT that replaces the reference T-SEE does not need to.
+Operations 0x00000001 to 0x00000005 and 0x12000073 are reserved for ACT's calls (see <<act-calls>>).  They are not T-SBI calls, and code outside ACT must not use them.  ACT's own handlers serve them: its S-mode runtime, and its M-mode trap handler in tests that boot to M-mode (see <<act-mode-switch>>).  A T-SEE does not serve them, and a DUT that replaces the reference T-SEE does not need to.  It forwards them from HS-mode to the S-mode program (see <<tsbi-call-owner>>).
 
 [[tsbi-unsupported]]
 ==== Unsupported Calls
@@ -502,6 +521,6 @@ A test framework chooses its calls from the configuration.  It makes only the ca
 
 A call outside that set is an error in the test.  This includes a reserved operation, an operation code that names an instruction not in <<t-tsbi>>, a CSR call that is not one of the four forms in <<t-tsbi>>, and a CSR call for a CSR that the T-SEE does not serve.  The T-SEE ends the test: it prints the operation code with `RVMODEL_IO_WRITE_STR` and halts with `RVMODEL_HALT_FAIL`.  It does not return to the caller.
 
-An S-mode program that receives a call from U-mode, VS-mode or VU-mode that it does not serve itself forwards the call to the T-SEE unchanged, so that a call has the same result from every mode.
+The S-mode program ends the test the same way on a call that it owns and does not serve.  A call reaches its owner from every mode, as <<tsbi-call-owner>> describes, so a call has the same result from every mode.
 
 NOTE: When a test framework's configuration and the T-SEE disagree, a defined result makes the run fail instead of continuing with a wrong value.  Ending the test, rather than returning an error code, keeps calls free of a status result that every caller would have to check.
