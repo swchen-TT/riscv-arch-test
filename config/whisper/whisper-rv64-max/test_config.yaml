@@ -5,3 +5,6 @@ ref_model_exe: sail_riscv_sim # executable name on $PATH or full path to executa
 udb_config: whisper-rv64-max.yaml
 linker_script: link.ld
 dut_include_dir: . # Directory containing DUT specific rvmodel_macros.h header
+tsee: # T-SEE region (CTP "T-SEE Region")
+  base: 0x80000000
+  size: 0x10000

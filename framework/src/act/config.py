@@ -39,6 +39,24 @@ class CoverageSimulator(str, Enum):
     VERILATOR = "verilator"
 
 
+class TseeRegion(BaseModel):
+    """The T-SEE region and the optional CSRs the T-SEE serves (CTP "T-SEE Region")."""
+
+    base: int = Field(ge=0)
+    size: int = Field(gt=0)
+    csrs: list[str] = []
+
+    model_config = {"frozen": True}
+
+    @field_validator("base", "size")
+    @classmethod
+    def page_multiple(cls, v: int) -> int:
+        """Both values must be multiples of 4 KiB."""
+        if v % 0x1000:
+            raise ValueError(f"T-SEE region value 0x{v:x} is not a multiple of 4 KiB")
+        return v
+
+
 class Config(BaseModel):
     """Configuration for the RISC-V architecture verification framework."""
 
@@ -53,6 +71,7 @@ class Config(BaseModel):
     ref_model_type: RefModelType  # Inferred from ref_model_exe by model validator
     include_priv_tests: bool = True
     harts: int = Field(default=1, ge=1)
+    tsee: TseeRegion | None = None
 
     model_config = {"frozen": True}
 

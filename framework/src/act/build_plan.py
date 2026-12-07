@@ -122,9 +122,9 @@ def _boots_to_mmode(test_path: Path) -> bool:
 def _tsee_split_source(config: Config, config_env_dir: Path, env_dir: Path) -> Path | None:
     """Return tsee.S if this configuration links the reference T-SEE as its own unit.
 
-    That needs a T-SEE region in the linker script, S-mode, and a standard M-mode.
+    That needs a T-SEE region in test_config.yaml, S-mode, and a standard M-mode.
     """
-    if not re.search(r"^\s*TSEE_BASE\s*=", config.linker_script.read_text(), re.MULTILINE):
+    if config.tsee is None:
         return None
     if not re.search(r"^#define\s+S_SUPPORTED\b", (config_env_dir / "rvtest_config.h").read_text(), re.MULTILINE):
         return None
@@ -132,6 +132,13 @@ def _tsee_split_source(config: Config, config_env_dir: Path, env_dir: Path) -> P
     if not re.search(r"^\s*#define\s+STANDARD_SM_SUPPORTED\b", rvmodel_macros, re.MULTILINE):
         return None
     return (env_dir / "tsee.S").absolute()
+
+
+def _tsee_region_flags(config: Config) -> list[str]:
+    """Pass the T-SEE region from test_config.yaml to the linker script as TSEE_BASE and TSEE_SIZE."""
+    if config.tsee is None:
+        return []
+    return [f"-Wl,--defsym=TSEE_BASE=0x{config.tsee.base:x},--defsym=TSEE_SIZE=0x{config.tsee.size:x}"]
 
 
 def gen_compile_tasks(
@@ -193,6 +200,7 @@ def gen_compile_tasks(
         *toolchain.compile_prefix(xlen),
         f"-I{config.dut_include_dir.absolute()}",
         f"-T{config.linker_script.absolute()}",
+        *_tsee_region_flags(config),
         "-O0",
         "-g",
         "-mcmodel=medany",

@@ -2,9 +2,10 @@
 RAM_ORIGIN = 0x80000000;
 RAM_LENGTH = 0x80000000;
 TEST_BASE = RAM_ORIGIN;
-/* The T-SEE region (CTP "Linker Script"): the reference T-SEE, tsee.S, and the boot entry. */
-TSEE_BASE = TEST_BASE;
-TSEE_SIZE = 0x10000;
+/* The T-SEE region comes from tsee: in test_config.yaml (CTP "T-SEE Region"). Without one, the
+   test starts at TEST_BASE. */
+PROVIDE(TSEE_BASE = TEST_BASE);
+PROVIDE(TSEE_SIZE = 0);
 NUM_HARTS = 1;
 
 /* Most users should not need to modify anything below this line. */
@@ -27,7 +28,7 @@ SECTIONS
 
   .text.init   TSEE_BASE : { *(.text.init) } > ram
   .tsee . : { *(.text.tsee) *(.text.tsee.*) *(.data.tsee) *(.data.tsee.*) } > ram
-  ASSERT(. <= TSEE_BASE + TSEE_SIZE, "The T-SEE does not fit in TSEE_SIZE; increase TSEE_SIZE in link.ld")
+  ASSERT(. <= TSEE_BASE + TSEE_SIZE, "The T-SEE does not fit in TSEE_SIZE; increase tsee.size in test_config.yaml")
   .text.rvtest TSEE_BASE + TSEE_SIZE : { *(.text.rvtest) *(.text.rvtest.*) } > ram
 
   . = ALIGN(0x4000);
