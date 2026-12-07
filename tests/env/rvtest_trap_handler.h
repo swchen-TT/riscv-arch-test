@@ -3145,6 +3145,7 @@ excpt_\__MODE__\()hndlr_tbl:
 .popsection                                          // end of .text.rvmodel section
 #endif // RVTEST_TSEE_BUILD
 
+#ifndef RVTEST_TSEE_BUILD                         // the T-SEE records no trap, so it checks none
 // Mismatch failure exit (also used by the fast M handler). It leaves the handler without an
 // xRET, so an M-mode handler clears MDT first. x7 = return address; T4 is free.
 \__MODE__\()trap_mismatch:
@@ -3152,6 +3153,7 @@ excpt_\__MODE__\()hndlr_tbl:
         RVTEST_CLEAR_MDT T4
   .endif
         j       failedtest_trap_x7_x9
+#endif
 
 .option pop
 .endm                                                 // end of RVTEST_TRAP_HANDLER
