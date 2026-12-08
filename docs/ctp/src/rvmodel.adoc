@@ -1,0 +1,148 @@
+[[rvmodel-macros]]
+== DUT-Specific Macros (RVMODEL)
+
+Each DUT provides a set of macros for functions that the ISA does not define: booting the platform, writing to a console, ending a test, and raising interrupts.  These macros are sometimes called _semihosting_ or _trick box_ functions.  Their names begin with `RVMODEL_`, and the DUT defines them in `rvmodel_macros.h`.
+
+The macros depend on the SoC or the testbench.  For example, a SoC with a 16550-compatible UART writes a character to the UART's transmit holding register, while a testbench might watch for writes to a particular address and print the byte written there.
+
+The macros have two kinds of users:
+
+* *M-mode software*, such as the T-SEE (see <<rvmodel-tsee>>).  The reference T-SEE uses these macros to boot, print and halt.  A DUT that provides its own T-SEE does that work in its own way and need not define the macros that only the reference T-SEE uses.
+* *Tests*, through a test framework (see <<rvmodel-test>>).  These macros raise and clear interrupts and describe the platform's devices, and every DUT that runs the tests provides them.
+
+[[rvmodel-dependencies]]
+=== Framework Independence
+
+`rvmodel_macros.h` must work with any test framework and any T-SEE.  It may use only:
+
+* its own definitions, including those in other files that the DUT provides with it, such as a header that the vendor generates from its UDB configuration;
+* the names in the riscv-opcodes `encoding.h`, such as `CSR_HSTATUS` and `MSTATUS_MPP`;
+* the `TSBI_` names of <<t-tsbi>>, including `TSBI_CSR_SET(csr)`, `TSBI_CSR_CLEAR(csr)`, `TSBI_CSR_WRITE(csr)` and `TSBI_CSR_READ(csr)`, which take a 12-bit CSR number;
+* macros that the compiler predefines, such as `__riscv_xlen`.
+
+The framework defines the `encoding.h` and `TSBI_` names before it includes `rvmodel_macros.h`.  A macro makes a T-SBI call by loading the operation code into `a0` and executing `ecall`, for example `li a0, TSBI_CSR_READ(CSR_HSTATUS); ecall`.  It must not use a framework's names, such as ACT's `RVTEST_` names, its `LI()` macro, or its `UDB_` configuration parameters.  A value that the UDB configuration also states, such as the number of guest external interrupts, is written in `rvmodel_macros.h` or in a file that the DUT provides, under a name that does not collide with a framework's names.
+
+[[rvmodel-registers]]
+=== Register Usage
+
+Unless its definition says otherwise, a macro may clobber `a0`, `a1`, `a2` and its register arguments, and must preserve all other registers, including `ra`.  Its callers can then keep values in other registers, and can call a macro from a routine that returns with `ret` (see <<tsbi-registers>>).
+
+[[rvmodel-tsee]]
+=== Macros for M-mode Software
+
+These macros run in M-mode.  The reference T-SEE uses them (see <<tsee-reference-macros>>).  A test framework's M-mode runtime may also use `RVMODEL_HALT_*` and `RVMODEL_IO_WRITE_STR`, in tests that boot to M-mode and on harts without S-mode, where no T-SEE runs.  Below M-mode, a test ends and prints only through TSBI_HALT and TSBI_PUTCHAR.
+
+The T-SEE may run these macros inside its trap handler, so they must not make T-SBI calls.  On a DUT without a standard M-mode and without S-mode, such as an RV32I microcontroller, there is no trap handler, and `RVMODEL_HALT_*` and `RVMODEL_IO_WRITE_STR` run in the mode of the test.
+
+[[t-rvmodel-tsee]]
+.Macros for M-mode Software
+[options=header]
+[cols="2, 4, 2", options=header]
+|===
+|Macro|Definition|When it can be omitted
+|`STANDARD_SM_SUPPORTED`|Defined when the DUT implements a standard M-mode (Sm1p11 or later), so that the reference T-SEE can run on it (see <<tsee-standard-m>>).|Leave undefined for a DUT with a custom M-mode or no M-mode CSRs.
+|RVMODEL_BOOT|DUT-specific boot code, such as turning on a phase-locked loop or a DRAM controller, or initializing custom state.  It must preserve `ra`; it may clobber any other register.  When it ends, the hart is in M-mode, with each lower mode's XLEN and endianness equal to M-mode's.|If no boot code is needed, or a separate bootloader does the work before it loads the test image.
+|RVMODEL_BOOT_TO_MMODE|Replaces the reference T-SEE's M-mode CSR initialization, for a DUT with a custom M-mode.  It leaves interrupts disabled and the CSRs in the state that <<t-tsee-handoff-csrs>> requires.  When `STANDARD_SM_SUPPORTED` is defined, the reference T-SEE still installs its trap handler after it.|For a standard M-mode, and for a DUT with no M-mode CSRs.
+|RVMODEL_IO_INIT(_R1, _R2, _R3)|Initializes the console, for example a UART's baud rate and flow control.  `_R1` to `_R3` are temporary registers.|If the console needs no initialization.
+|RVMODEL_IO_WRITE_STR(_R1, _R2, _R3, _STR_PTR)|Writes the NUL-terminated ASCII string at the address in `_STR_PTR` to the console.  `_R1` to `_R3` are temporary registers.|Only if the console is unavailable and the DUT reports results another way, such as through the testbench or LEDs that RVMODEL_HALT controls.  Certification requires a console.
+|RVMODEL_HALT_PASS|Ends the test with a pass indication.  In simulation, it should end the simulation.|Never.
+|RVMODEL_HALT_FAIL|Ends the test with a fail indication.  In simulation, it should end the simulation.|Never.
+|RVMODEL_DATA_SECTION|Data that the macros above use, such as the `tohost` and `fromhost` words of HTIF.  The T-SEE places it in its own memory.|If the macros need no data.
+|RVMODEL_INVISIBLE_TRAP_HANDLER(_PC_REG, _INSTRUCTION_REG, _ACTION_REG, _DEST_REG, _VALUE_REG)|Emulates an instruction in the reference T-SEE's invisible-trap handler.  See <<invisible-traps>>.|If the DUT needs no invisible-trap emulation.
+|===
+
+[[rvmodel-test]]
+=== Macros for Tests
+
+These macros let tests raise and clear interrupts, find the platform's timer and software-interrupt registers, and provoke access faults and counter events.
+
+[[rvmodel-interrupts]]
+==== Interrupts
+
+Each interrupt source that a platform controls in its own way has a pair of macros to raise and clear it, and each macro has two versions:
+
+* `RVMODEL_SET_<source>_INT` and `RVMODEL_CLR_<source>_INT` run in any mode below M-mode, possibly with address translation on.  They reach the interrupt controller only through T-SBI calls, such as TSBI_SW to the controller's physical address.  They must not switch privilege modes.
+* `RVMODEL_SET_<source>_INT_M` and `RVMODEL_CLR_<source>_INT_M` run in M-mode, possibly inside an M-mode trap handler.  They access the controller directly and must not make T-SBI calls.  If one is not defined, the version without `_M` is used in its place, which is only correct if that version makes no T-SBI calls.
+
+`_R1` and `_R2` are temporary registers.  The guest external interrupt macros also take `_GEI`, a register that holds the guest external interrupt number, from 1 to GEILEN.  A test framework passes `a0`, `a1` and `a2` for `_GEI`, `_R1` and `_R2`, so the macro can use them as T-SBI arguments.
+
+[[t-rvmodel-interrupts]]
+.Interrupt Macros
+[options=header]
+[cols="1, 3, 3", options=header]
+|===
+|<source>|Raises or clears|When they can be omitted
+|`MEXT`|The machine external interrupt, `mip.MEIP`, through the platform's interrupt controller.|If machine external interrupts are not tested.
+|`MSW`|The machine software interrupt, `mip.MSIP`.|If `RVMODEL_MSIP_ADDRESS` is defined, or machine software interrupts are not tested.
+|`SEXT`|The supervisor external interrupt, `mip.SEIP`, through the platform's interrupt controller.|If supervisor external interrupts are not supported.  Tests then use the software-writable `mip.SEIP`.
+|`SSW`|The supervisor software interrupt, `mip.SSIP`, through a platform-specific controller.|If the platform has no such controller.  Tests then use `mip.SSIP`.
+|`GUEST_EXT`|Bit `_GEI` of `hgeip`, through a platform-specific controller such as an IMSIC guest interrupt file.|If H is not implemented or GEILEN is 0.  A platform that cannot raise guest external interrupts declares GEILEN = 0.
+|===
+
+VS-level interrupts need no macros: tests raise them through `hvip`.
+
+[[t-rvmodel-test]]
+.Other Macros for Tests
+[options=header]
+[cols="2, 4, 2", options=header]
+|===
+|Macro|Definition|When it can be omitted
+|RVMODEL_MSIP_ADDRESS|The physical address of the memory-mapped `msip` register.  Defined formally only for Sm1p13 and later.  Preferred over `RVMODEL_SET/CLR_MSW_INT` when `msip` exists.|If machine software interrupts are not tested, or need a platform-specific controller.
+|RVMODEL_MTIME_ADDRESS|The physical address of the memory-mapped `mtime` register.|Only if machine timer interrupts are not implemented and Sstc, if implemented, has Zicntr to read `time`.
+|RVMODEL_MTIMECMP_ADDRESS|The physical address of the memory-mapped `mtimecmp` register.|If machine timer interrupts are not implemented.
+|RVMODEL_TIMER_INT_SOON_DELAY|The delay, in timer ticks, of a timer interrupt requested "soon", as in `mtimecmp = mtime + delay`.  It must let the test return from the request and reach the instruction under test before the interrupt fires.  Below M-mode the request makes T-SBI calls, so the delay must also cover their round trips.|If timer interrupts, `wfi` and `wrs` are not tested, or the DUT has neither a standard M-mode nor S-mode.
+|RVMODEL_INTERRUPT_LATENCY|The expected interrupt latency, in polling iterations: how long a test waits for an interrupt to arrive, or for its pending bit to clear, after it raises or clears the source.  It can be 0 if the interrupt controller adds no delay.|If the DUT has neither a standard M-mode nor S-mode.
+|RVMODEL_ACCESS_FAULT_ADDRESS|The base physical address of a region in which any read, write or fetch gives a precise access fault.  It is the default for each `RVMODEL_ACCESS_FAULT_ADDRESS_<type>` below.  See <<access-fault-address>>.|If the DUT gives no precise access faults, or defines only some of the macros below.
+|RVMODEL_ACCESS_FAULT_ADDRESS_LOAD|A region that gives a precise load access fault, including for implicit page-table reads.|Defaults to `RVMODEL_ACCESS_FAULT_ADDRESS`.
+|RVMODEL_ACCESS_FAULT_ADDRESS_STORE|A region that gives a precise store/AMO access fault for stores and cache-block operations.|Defaults to `RVMODEL_ACCESS_FAULT_ADDRESS`.
+|RVMODEL_ACCESS_FAULT_ADDRESS_FETCH|A region that gives an instruction access fault when code is fetched from it.|Defaults to `RVMODEL_ACCESS_FAULT_ADDRESS`.
+|RVMODEL_ACCESS_FAULT_ADDRESS_AMO|A region that gives a precise store/AMO access fault for a Zaamo AMO.|Defaults to `RVMODEL_ACCESS_FAULT_ADDRESS`.
+|RVMODEL_ACCESS_FAULT_ADDRESS_LRSC|A region that gives a precise load access fault for `lr` and a store/AMO access fault for `sc`.|Defaults to `RVMODEL_ACCESS_FAULT_ADDRESS`.
+|RVMODEL_HPM_COUNTER|The index, 3 to 31, of the counter that the Sscofpmf tests use.|If Sscofpmf is not implemented.
+|RVMODEL_MHPMEVENT_VAL|The event selector, written to bits 55:0 of the selected `mhpmevent`, that makes `RVMODEL_MHPMEVENT_CODE` increment the counter.  An event that counts every instruction or cycle is acceptable.  0 if the DUT cannot count any event; the overflow checks are then vacuous.|If Sscofpmf is not implemented.
+|RVMODEL_MHPMEVENT_CODE(_R1, _R2)|One 4-byte instruction that makes the selected counter increment at least once in the current mode, without trapping.  `_R1` holds the address of a writable scratch word; `_R2` is temporary.|If Sscofpmf is not implemented.
+|RVMODEL_FENCEI|One instruction, or a `jal` to a DUT routine, that makes instruction fetch see code just stored, used in place of `fence.i`.|To use `fence.i` with Zifencei, and `nop` without it.
+|===
+
+[NOTE]
+The timer macros are required when machine timer interrupts are implemented, because the tests arm `mtimecmp` relative to `mtime`.  The DUT or its testbench must then provide memory-mapped `mtime` and `mtimecmp` registers.  Sstc timer interrupts are armed relative to the `time` CSR, so they need `RVMODEL_MTIME_ADDRESS` only when Zicntr is not implemented.
+
+[[access-fault-address]]
+[NOTE]
+====
+The tests need precise access faults.  The privileged specification allows imprecise reporting (`norm:pma_imprecise_ok`), for example as a bus-error interrupt.  Define an `RVMODEL_ACCESS_FAULT_ADDRESS*` macro only if the DUT gives a precise access-fault exception for that type of access at that address.
+
+A DUT can give access faults for some types of access and not others, and at different addresses for different types.  So there is a separate macro for each of LOAD, STORE, FETCH, AMO and LRSC:
+
+* If `RVMODEL_ACCESS_FAULT_ADDRESS` is defined, each type that is not defined takes its value.
+* If it is not defined, only the types that the DUT defines have a value.
+* The tests for a type of access fault are included only if its macro has a value.
+
+Each region must be at least 128 bytes.  If vector fault-only-first loads are tested, it must also be at least ceil(VLEN*LMUL/8) bytes; the tests use up to 2*VLEN/8 bytes.  On typical DUTs, where address 0 is unmapped, the first page meets both limits.
+====
+
+[[rvmodel-test-use]]
+=== How Tests Use the Macros
+
+A test framework calls the interrupt macros without `_M` from any mode below M-mode, and the `_M` versions from M-mode, including from its own M-mode trap handler in tests that boot to M-mode.  Below M-mode, it reads and writes the registers at `RVMODEL_MSIP_ADDRESS`, `RVMODEL_MTIME_ADDRESS` and `RVMODEL_MTIMECMP_ADDRESS` with the T-SBI memory calls.  A test that accesses an `RVMODEL_ACCESS_FAULT_ADDRESS*` region with address translation on maps the region itself.
+
+<<act-runtime>> describes how ACT's tests use the macros.
+
+[[rvmodel-examples]]
+=== Examples
+
+==== Spike and Sail
+
+The Spike macros are in https://github.com/riscv/riscv-arch-test/blob/act4/config/spike/spike-rv64-max/rvmodel_macros.h[spike-rv64-max/rvmodel_macros.h].  They use HTIF to halt, and a virtual UART at 0x1000_0000 to print.  The configuration gives CLINT addresses for timer and software interrupts, and platform-specific macros for external interrupts.
+
+Each Sail configuration has its own `rvmodel_macros.h` for running the tests on Sail.  When ACT generates expected results, https://github.com/riscv/riscv-arch-test/blob/act4/tests/env/sail_macros.h[tests/env/sail_macros.h] replaces the DUT's console, halt and interrupt macros with Sail's.  These use HTIF, and Sail's CLINT and simple interrupt generator, whose addresses the build takes from `sail.json`.
+
+==== Host Target Interface
+
+The https://github.com/Timmmm/htif_spec/releases/download/v0.0.1/htif-0.0.1.pdf[host target interface] (HTIF) is an unofficial semihosting method that many RISC-V simulators (Spike, QEMU, Sail) and testbenches use.  A testbench that supports it can share the Spike and Sail code for `RVMODEL_HALT_PASS`, `RVMODEL_HALT_FAIL` and `RVMODEL_IO_WRITE_STR`.  The testbench must find the address of the `tohost` symbol in the ELF.  A testbench without HTIF can implement the macros with a SoC peripheral or an address that it watches.
+
+With HTIF, writing the doubleword 0x01010000_00000041 to `tohost` prints `A`: the most significant byte is the device (console), the next byte is the command (write), and the low four bytes are the character.  Writing 0x00000000_00000001 ends the test with a pass, and 0x00000000_00000003 with a failure.  RV32 has no `sd`, so the Sail macros write the low word with the character first and then the high word with the device and command.  A DUT that uses this method must accept those word writes.
+
+==== Other DUTs
+
+A simple DUT that behaves like Sail and Spike may be able to use Sail's macros, with an empty `RVMODEL_BOOT` and empty interrupt macros for the privilege modes it does not implement.  A complex DUT adapts the examples to its platform.

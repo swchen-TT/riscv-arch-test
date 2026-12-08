@@ -107,7 +107,7 @@ The Test Supervisor Binary Interface (T-SBI) is a set of calls that let tests ru
 When the T-SEE receives a trap to M-mode, it invokes the appropriate handler.
 When it is necessary to execute M-mode instructions or access an M-mode
 CSR in order to properly set up the environment for lower privilege tests, a
-T-SBI-defined call is made by placing commands in registers and performing an `ecall`, as specified in the Abstraction Layer section of the CTP.
+T-SBI-defined call is made by placing commands in registers and performing an `ecall`, as specified in the T-SBI chapter of the CTP.
 
 === M-Mode Trap Handler Requirements
 
@@ -119,7 +119,7 @@ and do not test M-mode interrupts (MEI/MTI/MSI).  Special cases are:
 * Any trap cause that should be handled invisibly by the firmware must not be delegated.
 * Hardware might not support delegating certain traps to S-mode.
 
-The M-mode trap handler requirements to support invisible traps and undelegable traps are defined in the Abstraction Layer section of the CTP.
+The T-SBI chapter of the CTP defines how a T-SEE handles traps that reach M-mode, including undelegable traps.  The Reference T-SEE chapter describes how the reference T-SEE supports invisible traps.
 
 === T-SBI Control of M-mode CSRs
 

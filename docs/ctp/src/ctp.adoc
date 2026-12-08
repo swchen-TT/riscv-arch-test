@@ -32,7 +32,11 @@ include::strategy.adoc[]
 
 include::req.adoc[]
 
-include::abstraction.adoc[]
+include::tsbi.adoc[]
+
+include::tsee.adoc[]
+
+include::rvmodel.adoc[]
 
 include::act.adoc[]
 
