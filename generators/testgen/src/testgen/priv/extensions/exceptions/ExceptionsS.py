@@ -72,10 +72,8 @@ def _generate_stvec_tests(test_data: TestData, mode_tag: str, priv_mode: int) ->
         comment_banner(coverpoint, "delegated illegal instruction in S/U mode goes to stvec"),
     ]
 
-    if priv_mode == 1:
-        lines.append("RVTEST_GOTO_SMODE_FROM_HS")
-    elif priv_mode == 0:
-        lines.append("RVTEST_GOTO_UMODE_FROM_HS")
+    if priv_mode == 0:
+        lines.append("RVTEST_RUN_IN UMODE")
 
     for name, word in (("zeros", "0x00000000"), ("ones", "0xFFFFFFFF")):
         lines.extend(
@@ -87,7 +85,7 @@ def _generate_stvec_tests(test_data: TestData, mode_tag: str, priv_mode: int) ->
             ]
         )
     if priv_mode == 0:
-        lines.append("RVTEST_TSBI_GOTO_SMODE  # back to S-mode for the tests that follow")
+        lines.append("RVTEST_RUN_END  # back to S-mode for the tests that follow")
 
     return lines
 
@@ -102,7 +100,7 @@ def _generate_xstatus_ie_tests(test_data: TestData, mode_tag: str, priv_mode: in
         tsbi_call(f"csrr x{save_reg}, mstatus"),
     ]
     if priv_mode == 0:
-        lines.append("RVTEST_GOTO_UMODE_FROM_HS")
+        lines.append("RVTEST_RUN_IN UMODE")
 
     for mie in (0, 1):
         for sie in (0, 1):
@@ -134,7 +132,7 @@ def _generate_xstatus_ie_tests(test_data: TestData, mode_tag: str, priv_mode: in
         ]
     )
     if priv_mode == 0:
-        lines.append("RVTEST_TSBI_GOTO_SMODE")
+        lines.append("RVTEST_RUN_END")
 
     test_data.int_regs.return_registers([save_reg, mask_mie, mask_sie])
     return lines

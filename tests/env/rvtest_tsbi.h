@@ -274,4 +274,101 @@
 #endif
 .endm
 
+
+//==============================================================================
+// Mode blocks (CTP "Mode Blocks"). RVTEST_RUN_IN enters a block that runs in another mode, and
+// RVTEST_RUN_END returns to the mode it was entered from, at the next instruction. The assembler
+// tracks the mode of the code (rvtest_body_mode) and the open blocks, so each macro picks the
+// mechanism statically: a switch the runtime makes from its own mode (entering a lower block from
+// HS-mode, or ending a higher block back from HS-mode) jumps into the runtime without a trap; the
+// other direction is an ecall to it. Clobbers a0, a1, a2 and ra.
+//
+// Prototype limits: blocks between HS-mode and U-mode or VS-mode only.
+//==============================================================================
+#define RVTEST_CALL_RUN_IN      0x00000080
+#define RVTEST_CALL_RUN_END     0x00000084
+#define RVTEST_CALL_RUN_END_TO  0x00000088
+
+// Set rvtest_blk_target to the code of a mode name (MMODE 1, SMODE 2, UMODE 3, VSMODE 4, VUMODE 5).
+.macro RVTEST_BLK_MODE_CODE mode
+  .ifc \mode, MMODE
+    .set rvtest_blk_target, TSBI_GOTO_MMODE
+  .else
+  .ifc \mode, SMODE
+    .set rvtest_blk_target, TSBI_GOTO_SMODE
+  .else
+  .ifc \mode, UMODE
+    .set rvtest_blk_target, TSBI_GOTO_UMODE
+  .else
+  .ifc \mode, VSMODE
+    .set rvtest_blk_target, TSBI_GOTO_VSMODE
+  .else
+  .ifc \mode, VUMODE
+    .set rvtest_blk_target, TSBI_GOTO_VUMODE
+  .else
+    .error "mode blocks take MMODE, SMODE, UMODE, VSMODE or VUMODE"
+  .endif
+  .endif
+  .endif
+  .endif
+  .endif
+.endm
+
+.macro RVTEST_RUN_IN mode, entry
+  RVTEST_BLK_MODE_CODE \mode
+  .if rvtest_blk_open >= 3
+    .error "RVTEST_RUN_IN: mode blocks nest at most three deep"
+  .endif
+  .if !((rvtest_body_mode == TSBI_GOTO_SMODE && (rvtest_blk_target == TSBI_GOTO_UMODE || rvtest_blk_target == TSBI_GOTO_VSMODE)) || (rvtest_body_mode == TSBI_GOTO_UMODE && rvtest_blk_target == TSBI_GOTO_SMODE))
+    .error "RVTEST_RUN_IN: the prototype supports blocks between HS-mode and U-mode or VS-mode only"
+  .endif
+  .set rvtest_blk_open, rvtest_blk_open + 1
+  .if rvtest_blk_open == 1
+    .set rvtest_blk_outer1, rvtest_body_mode
+  .elseif rvtest_blk_open == 2
+    .set rvtest_blk_outer2, rvtest_body_mode
+  .else
+    .set rvtest_blk_outer3, rvtest_body_mode
+  .endif
+  .option push
+  .option norvc
+  .ifb \entry
+  li   a2, 0                                     // the block's mode sees the body where the caller does
+  .else
+  lla  a2, \entry                                // the body as the block's mode sees it
+  .endif
+  li   a1, rvtest_blk_target
+  li   a0, RVTEST_CALL_RUN_IN
+  .if rvtest_body_mode == TSBI_GOTO_SMODE
+  jal  ra, rvtest_s_call_from_hs                 // HS-mode runtime enters the lower block itself
+  .else
+  ecall                                          // a lower mode asks the runtime above it
+  .endif
+  .option pop
+  .set rvtest_body_mode, rvtest_blk_target
+.endm
+
+.macro RVTEST_RUN_END
+  .if rvtest_blk_open == 0
+    .error "RVTEST_RUN_END without an open mode block"
+  .endif
+  .option push
+  .option norvc
+  li   a0, RVTEST_CALL_RUN_END
+  .if rvtest_body_mode == TSBI_GOTO_SMODE
+  jal  ra, rvtest_s_call_from_hs                 // the block runs in HS-mode: return down without a trap
+  .else
+  ecall                                          // return up to the runtime that entered the block
+  .endif
+  .option pop
+  .if rvtest_blk_open == 1
+    .set rvtest_body_mode, rvtest_blk_outer1
+  .elseif rvtest_blk_open == 2
+    .set rvtest_body_mode, rvtest_blk_outer2
+  .else
+    .set rvtest_body_mode, rvtest_blk_outer3
+  .endif
+  .set rvtest_blk_open, rvtest_blk_open - 1
+.endm
+
 #endif // RVTEST_TSBI_H

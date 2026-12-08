@@ -100,7 +100,10 @@ def access_cross(test_data: TestData, coverpoint: str, covergroup: str, mode: st
         if h_stce > m_stce:
             continue
         lines.extend(stce_tm(test_data, m_stce, h_stce, m_tm, h_tm, boot))
-        lines.extend([f"RVTEST_GOTO_{mode.upper()}MODE_FROM_HS"] if lower else [])
+        # VU-mode blocks are not in the prototype yet
+        block = mode in ("u", "vs")
+        if lower:
+            lines.append(f"RVTEST_RUN_IN {mode.upper()}MODE" if block else f"RVTEST_GOTO_{mode.upper()}MODE_FROM_HS")
         for csr in csrs:
             bin_name = f"{csr}_mstce{m_stce}_hstce{h_stce}_mtm{m_tm}_htm{h_tm}"
             lines.extend(
@@ -114,7 +117,8 @@ def access_cross(test_data: TestData, coverpoint: str, covergroup: str, mode: st
                     ],
                 )
             )
-        lines.extend(["RVTEST_TSBI_GOTO_SMODE"] if lower else [])
+        if lower:
+            lines.append("RVTEST_RUN_END" if block else "RVTEST_TSBI_GOTO_SMODE")
     lines.extend(stce_tm(test_data, 0, 0, 1, 1, boot))
     test_data.int_regs.return_register(rd)
     return lines
@@ -153,10 +157,10 @@ def tm_tests(test_data: TestData, covergroup: str, mode: str) -> list[str]:
                 "",
                 f"# {coverpoint}: TM = {tm_val}" + (f", scounteren.TM = {stm_val}" if user else ""),
                 *([] if stm_val else ["csrci scounteren, 0x2"]),
-                *(["RVTEST_GOTO_UMODE_FROM_HS"] if user else []),
+                *(["RVTEST_RUN_IN UMODE"] if user else []),
                 test_data.add_testcase(f"tm{tm_val}_stm{stm_val}" if user else f"tm{tm_val}", coverpoint, covergroup),
                 *access_stimecmp(test_data),
-                *(["RVTEST_TSBI_GOTO_SMODE"] if user else []),
+                *(["RVTEST_RUN_END"] if user else []),
                 *([] if stm_val else ["csrsi scounteren, 0x2"]),
             ]
     return [*lines, "", *write_stce(test_data, False, mode[0].upper())]
@@ -175,10 +179,10 @@ def stce_tests(test_data: TestData, covergroup: str, mode: str) -> list[str]:
             "",
             f"# {coverpoint}: STCE = {stce_val}",
             *write_stce(test_data, bool(stce_val), mode[0].upper()),
-            *(["RVTEST_GOTO_UMODE_FROM_HS"] if user else []),
+            *(["RVTEST_RUN_IN UMODE"] if user else []),
             test_data.add_testcase(f"stce{stce_val}", coverpoint, covergroup),
             *access_stimecmp(test_data),
-            *(["RVTEST_TSBI_GOTO_SMODE"] if user else []),
+            *(["RVTEST_RUN_END"] if user else []),
         ]
     return [*lines, "", *write_stce(test_data, False, mode[0].upper())]
 
@@ -313,12 +317,12 @@ def _vs_tests(test_data: TestData) -> list[str]:
             "stimecmp did not",
         ),
         *stce_tm(test_data, 1, 1, 1, 1, "supervisor"),
-        "RVTEST_GOTO_VSMODE_FROM_HS",
+        "RVTEST_RUN_IN VSMODE",
         *csr_access_test(test_data, ("stimecmp", None), _CG_H, "cp_vs_stimecmp_accesses"),
         *rv32_only("stimecmph", csr_access_test(test_data, ("stimecmph", None), _CG_H, "cp_vs_stimecmp_accesses")),
         test_data.add_testcase("write_then_read_from_hs", "cp_vs_stimecmp_accesses", _CG_H),
         *write64_csr("stimecmp", VS_STIMECMP, tmp_reg),
-        "RVTEST_TSBI_GOTO_SMODE",
+        "RVTEST_RUN_END",
     ]
     for csr in ("vstimecmp", "vstimecmph", "stimecmp", "stimecmph"):
         lines.extend(rv32_only(csr, [f"csrr x{rd}, {csr}", write_sigupd(rd, test_data)]))

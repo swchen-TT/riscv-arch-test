@@ -1836,10 +1836,10 @@ tsbi_\__MODE__\()goto_vu:
         addi    T3, T4, -CAUSE_USER_ECALL          // T3 = masked_cause - 8 (U-mode or VU-mode ecall = cause 8)
         beqz    T3, \__MODE__\()tsbi_candidate    // U-mode ecall -> T-SBI candidate
   .ifc \__MODE__ , S
-  #ifdef RVTEST_TSEE_SPLIT
+        // An ecall-from-S entry: a call the runtime serves for its own mode (rvtest_s_call_from_hs),
+        // or, with tsee.S, one the T-SEE forwards
         addi    T3, T4, -CAUSE_SUPERVISOR_ECALL
-        beqz    T3, \__MODE__\()tsbi_candidate    // an ACT call from HS-mode, forwarded by the T-SEE
-  #endif
+        beqz    T3, \__MODE__\()tsbi_candidate
   #ifdef H_SUPPORTED
         // A guest's ecall arrives here as cause 10
         // HS-mode is the execution environment for VS and VU
@@ -1880,6 +1880,13 @@ tsbi_\__MODE__\()goto_vu:
 tsbi_\__MODE__\()dispatch:
         // a0 (caller's SBI operation code) is read directly below — it is
         // never clobbered before its last use in this dispatch chain.
+
+  .ifc \__MODE__ , S
+        LI(     T2, RVTEST_CALL_RUN_IN)
+        beq     a0, T2, tsbi_\__MODE__\()run_in
+        LI(     T2, RVTEST_CALL_RUN_END)
+        beq     a0, T2, tsbi_\__MODE__\()run_end
+  .endif
 
         // Check for GOTO_xMODE (a0 == 1..5)
         addi    T4, a0, -1                         // T4 = a0 - 1
@@ -1988,6 +1995,113 @@ tsbi_goto_m_split_str: .string "Mode switch that the S-mode runtime cannot make 
         .popsection
   .endif
 #endif
+
+  .ifc \__MODE__ , S
+        //--- Mode blocks (CTP "Mode Blocks") ---
+        // T1 = the instruction after the call, as the caller sees it: sepc for an entry without a
+        // trap (scause = ecall from S), sepc + 4 after an ecall.
+tsbi_\__MODE__\()blk_next:
+        csrr    T1, CSR_SEPC
+        csrr    T3, CSR_SCAUSE
+        li      T4, CAUSE_SUPERVISOR_ECALL
+        beq     T3, T4, 1f
+        addi    T1, T1, 4
+1:      ret
+        // T5 = the frame for block index T4 (0 to 2): rvtest_blk_frames + T4 * 3 * REGWIDTH
+tsbi_\__MODE__\()blk_frame:
+  #if (UDB_MXLEN==32)
+        slli    T5, T4, 3
+        slli    T6, T4, 2
+  #else
+        slli    T5, T4, 4
+        slli    T6, T4, 3
+  #endif
+        add     T5, T5, T6
+        LA(     T6, rvtest_blk_frames)
+        add     T5, T5, T6
+        ret
+
+tsbi_\__MODE__\()run_in:                          // a1 = block mode, a2 = entry as it sees it, or 0
+        SREG    ra, trap_sv_off+0*REGWIDTH(sp)
+        jal     tsbi_\__MODE__\()blk_next
+        // T2 = the caller's mode: S 2, U 3, VS 4, VU 5, from sstatus.SPP and hstatus.SPV
+        csrr    T3, CSR_SSTATUS
+        andi    T3, T3, SSTATUS_SPP
+        li      T2, 3
+        beqz    T3, 2f
+        li      T2, 2
+2:
+  #ifdef H_SUPPORTED
+        csrr    T3, CSR_HSTATUS
+        andi    T3, T3, HSTATUS_SPV
+        beqz    T3, 3f
+        addi    T2, T2, 2
+3:
+  #endif
+        LA(     T3, rvtest_blk_depth)
+        LREG    T4, 0(T3)
+        li      T5, 3
+        bgeu    T4, T5, tsbi_\__MODE__\()blk_fail
+        addi    T5, T4, 1
+        SREG    T5, 0(T3)
+        jal     tsbi_\__MODE__\()blk_frame
+        SREG    T2, 0(T5)                        // enclosing mode
+        SREG    T1, REGWIDTH(T5)                 // body, as the enclosing mode sees it
+        mv      T6, a2
+        bnez    T6, 4f
+        mv      T6, T1
+4:      SREG    T6, 2*REGWIDTH(T5)               // body, as the block's mode sees it
+        csrw    CSR_SEPC, T6
+        LREG    ra, trap_sv_off+0*REGWIDTH(sp)
+        j       tsbi_\__MODE__\()blk_enter
+
+tsbi_\__MODE__\()run_end:
+        SREG    ra, trap_sv_off+0*REGWIDTH(sp)
+        jal     tsbi_\__MODE__\()blk_next
+        LA(     T3, rvtest_blk_depth)
+        LREG    T4, 0(T3)
+        beqz    T4, tsbi_\__MODE__\()blk_fail
+        addi    T4, T4, -1
+        SREG    T4, 0(T3)
+        jal     tsbi_\__MODE__\()blk_frame
+        LREG    T2, 2*REGWIDTH(T5)
+        sub     T1, T1, T2                       // offset from the start of the body
+        LREG    T2, REGWIDTH(T5)
+        add     T1, T1, T2                       // the same offset, as the enclosing mode sees it
+        csrw    CSR_SEPC, T1
+        LREG    a1, 0(T5)                        // return to the enclosing mode
+        LREG    ra, trap_sv_off+0*REGWIDTH(sp)
+
+        // Return with sret to the mode in a1: SPP = 1 for S and VS, SPV = 1 for VS and VU. The
+        // trap entry saved SIE in SPIE, so sret restores the caller's SIE.
+tsbi_\__MODE__\()blk_enter:
+        LI(     T3, SSTATUS_SPP)
+        csrc    CSR_SSTATUS, T3
+        andi    T4, a1, 1
+        bnez    T4, 5f                           // U and VU are odd
+        csrs    CSR_SSTATUS, T3
+5:
+  #ifdef H_SUPPORTED
+        LI(     T3, HSTATUS_SPV)
+        csrc    CSR_HSTATUS, T3
+        li      T4, TSBI_GOTO_VSMODE
+        bltu    a1, T4, 6f
+        csrs    CSR_HSTATUS, T3
+6:
+  #endif
+        j       resto_\__MODE__\()rtn
+
+tsbi_\__MODE__\()blk_fail:
+        LA(     a0, tsbi_blk_fail_str)
+        call    rvmodel_io_write_str
+        LA(     a0, failstr)
+        call    rvmodel_io_write_str
+        LA(     T1, rvmodel_halt_fail)
+        jr      T1
+        .pushsection .data
+tsbi_blk_fail_str: .string "Mode blocks: more than three open, or RVTEST_RUN_END without one\n"
+        .popsection
+  .endif
 
 tsbi_\__MODE__\()goto_s:                          // Return to HS/S-mode (VS-mode for the VS handler) via sret
         LI(     T3, SSTATUS_SPP)                   // T3 = SPP bit mask (bit 8)

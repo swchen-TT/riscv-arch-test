@@ -76,6 +76,7 @@
   rvtest_code_begin:
   // The mode the test body starts in. Each mode switch macro updates it, so at RVTEST_CODE_END it
   // holds the mode the body ends in, for straight-line test code.
+  .set rvtest_blk_open, 0
   #if defined(BOOT_TO_MMODE)
     .set rvtest_body_mode, TSBI_GOTO_MMODE
   #elif defined(BOOT_TO_SMODE)
@@ -115,6 +116,9 @@
   .option push
   .option norvc
   .global rvtest_code_end       // define the label and make it available
+  .if rvtest_blk_open != 0
+    .error "the test ends inside a mode block: end every RVTEST_RUN_IN with RVTEST_RUN_END"
+  .endif
   /**** MPRV must be clear here !!! ****/
 
   // The following epilog and checks are needed if there is any trap handler.  Right now, it is not
@@ -325,6 +329,32 @@
   // Terminate the test with a failure message
   // Does not include any debug information.
   // Used for C tests that print their own failure messages inline.
+  #if defined(S_SUPPORTED) && defined(STANDARD_SM_SUPPORTED)
+    // A call that ACT's S-mode runtime serves for its own mode, without a trap (mode blocks):
+    // reproduce the entry of an ecall from HS-mode into the S-mode handler, with sepc = ra, the
+    // instruction after the call. a0 to a2 pass through unchanged.
+    rvtest_s_call_from_hs:
+      csrw    sepc, ra
+      LI(     ra, SSTATUS_SPIE)
+      csrc    sstatus, ra
+      csrrci  ra, sstatus, SSTATUS_SIE   // SIE = 0; ra = old sstatus
+      andi    ra, ra, SSTATUS_SIE
+      slli    ra, ra, 4                  // SIE -> SPIE
+      csrs    sstatus, ra
+      LI(     ra, SSTATUS_SPP)
+      csrs    sstatus, ra                // from S-mode
+    #ifdef H_SUPPORTED
+      LI(     ra, HSTATUS_SPV)
+      csrc    hstatus, ra                // from HS-mode, not a guest
+    #endif
+      li      ra, CAUSE_SUPERVISOR_ECALL
+      csrw    scause, ra
+      csrw    stval, zero
+      csrr    ra, stvec
+      andi    ra, ra, -4
+      jr      ra
+  #endif
+
   #ifdef RVTEST_TSEE_SPLIT
     // A mode switch from HS-mode without a trap (RVTEST_GOTO_*_FROM_HS): reproduce the entry of
     // an ecall from S-mode into ACT's S-mode handler, which performs the switch and resumes at a1.
@@ -1275,6 +1305,14 @@
   .global rvtest_current_mode     // also written by the T-SEE's GOTO calls
   rvtest_current_mode:
     .dword 0
+
+  // Mode blocks: the number of open blocks, and per block the enclosing mode, the body's first
+  // instruction as the enclosing mode sees it, and as the block's mode sees it.
+  .global rvtest_blk_depth
+  rvtest_blk_depth:
+    .dword 0
+  rvtest_blk_frames:
+    .fill 9, REGWIDTH, 0
 
   .p2align 4
 
