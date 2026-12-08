@@ -75,7 +75,7 @@ Any other trap prints `mcause`, `mepc` and `mtval` and ends the test with `RVMOD
 [[invisible-traps]]
 === Invisible Trap Emulation
 
-A DUT can use an invisible trap to emulate an instruction that is not implemented in hardware or has a known bug.  When invisible traps are enabled, every illegal-instruction exception goes to M-mode first, for possible emulation, and the handler forwards it to the S-mode program if it is not emulated.  Invisible traps are enabled when `RVMODEL_INVISIBLE_TRAP_HANDLER` is defined, or when the DUT does not implement the `time` CSR.  In the second case, the reference T-SEE emulates `time` and `timeh` from `mtime`: it adds `htimedelta` in VS-mode and VU-mode and applies the `mcounteren`, `hcounteren` and `scounteren` checks.
+A DUT can use an invisible trap to emulate an instruction that is not implemented in hardware or has a known bug.  When invisible traps are enabled, every illegal-instruction exception goes to M-mode first, for possible emulation, and the handler forwards it to the S-mode program if it is not emulated.  Invisible traps are enabled when `RVMODEL_INVISIBLE_TRAP_HANDLER` is defined, or when the DUT does not implement the `time` CSR.  In the second case, the reference T-SEE emulates `time` and `timeh` from `mtime`: it adds `htimedelta` in VS-mode and VU-mode and applies the `mcounteren`, `hcounteren` and `scounteren` checks.  In either case, the DUT configuration declares the emulated instructions (see <<tsbi-facts>>).
 
 `RVMODEL_INVISIBLE_TRAP_HANDLER` takes five registers:
 

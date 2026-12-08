@@ -28,11 +28,12 @@ tsee:
     - {base: 0x80000000, size: 0x10000}
   entry: linked              # or separate
   csrs: [mcycle]             # optional M-mode CSRs that the T-SEE serves
+  emulates: [time]           # instructions that the T-SEE emulates
 ----
 
 Each `base` and `size` is a multiple of 4 KiB.  `reserved` is empty for a T-SEE that occupies none of the test's memory.  ACT passes the range that the reference T-SEE occupies to the linker as `TSEE_BASE` and `TSEE_SIZE` (`--defsym`).
 
-NOTE: The facts are in `test_config.yaml`, not in the linker script, because they describe the platform and its T-SEE, not ACT's section layout.  Another test framework builds its own image and reads them without parsing a linker script.  The current ACT prototype reads a single `base` and `size` instead of `reserved`, and supports only the linked form.
+NOTE: The facts are in `test_config.yaml`, not in the linker script, because they describe the platform and its T-SEE, not ACT's section layout.  Another test framework builds its own image and reads them without parsing a linker script.  The current ACT prototype reads a single `base` and `size` instead of `reserved`, supports only the linked form, and does not read `emulates`.
 
 [[linker-script]]
 === Linker Script
@@ -73,7 +74,7 @@ Its trap handlers serve the T-SBI calls that tests make in U-mode, VS-mode and V
 [[act-calls]]
 === ACT Calls
 
-ACT's runtime serves these calls itself.  They use the T-SBI calling convention but are not T-SBI calls (see <<tsbi-reserved>>), and only ACT may use them.
+ACT's runtime serves these calls itself.  They use the T-SBI calling convention but are not T-SBI calls (see <<tsbi-codes>>), and only ACT may use them.
 
 [[t-act-calls]]
 .ACT Calls
