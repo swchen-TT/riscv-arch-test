@@ -122,7 +122,6 @@ The T-SBI has no call that changes privilege mode.  The S-mode program switches 
 [cols="2, 2, 5", options=header]
 |===
 |Call|Operation (`a0`)|Effect
-|TSBI_ECALL_TEST|0x00000073|Returns past the `ecall` with the address of the `ecall` in `a0`.  Writes no memory.  It tests an `ecall` to the execution environment; a caller that checks it records `a0` itself.
 |TSBI_CSR_READ|0x<csr>02573|Returns the value of CSR <csr> in `a0`, as `csrr a0, <csr>` in M-mode would.  See <<tsbi-csrs>>.
 |TSBI_CSR_WRITE|0x<csr>59073|Writes `a1` to CSR <csr>, as `csrw <csr>, a1` in M-mode would.
 |TSBI_CSR_SET|0x<csr>5a073|Sets the bits of `a1` in CSR <csr>, as `csrs <csr>, a1` in M-mode would.
@@ -133,6 +132,7 @@ The T-SBI has no call that changes privilege mode.  The S-mode program switches 
 |TSBI_SW|0x00c5a023|Stores the word in `a2` at physical address `a1` with M-mode access rights.
 |TSBI_SWP4|0x00c5a223|As TSBI_SW, at physical address `a1` + 4.
 |TSBI_SD|0x00c5b023|As TSBI_SW, for a doubleword.  RV64 only.
+|TSBI_ECALL_TEST|0x00000004|Returns past the `ecall` with the address of the `ecall` in `a0`.  Writes no memory.  It tests an `ecall` to the execution environment; a caller that checks it records `a0` itself.
 |TSBI_HALT|0x00000008|Ends the test.  `a1` = 0 reports a pass; any other value reports a failure.  Does not return.
 |TSBI_PUTCHAR|0x0000000C|Writes the character in bits 7:0 of `a1` to the platform's console.
 |===
@@ -142,7 +142,12 @@ The T-SBI has no call that changes privilege mode.  The S-mode program switches 
 [[tsbi-codes]]
 ==== Operation Codes
 
-The operation codes are divided as follows.  Codes whose bits 1:0 are 11 are 32-bit instruction encodings, so that a T-SEE can serve such a call by executing a copy of the instruction.  The other T-SBI calls use multiples of 4, whose bits 1:0 are 00, so they cannot be mistaken for 32-bit instructions.
+Bits 1:0 of an operation code tell what kind of call it is:
+
+* A T-SBI call whose code has bits 1:0 = 11 is a 32-bit instruction encoding.  Its effect is that instruction executed in M-mode, with the registers that <<t-tsbi>> names, so a T-SEE may serve it by executing a copy of the instruction.  No call uses an instruction's encoding for any other effect.
+* Every other T-SBI call has a code that is a multiple of 4, whose bits 1:0 are 00, and the effect that <<t-tsbi>> gives it.
+
+The operation codes are divided as follows:
 
 [[t-tsbi-codes]]
 .Operation Code Space
@@ -151,8 +156,8 @@ The operation codes are divided as follows.  Codes whose bits 1:0 are 11 are 32-
 |===
 |Codes|Use
 |0|Never a call.  It is unsupported, so that an uninitialized `a0` ends the test.
-|Bits 1:0 = 11|T-SBI calls that are instructions, in <<t-tsbi>>.  Other instruction encodings are reserved for future T-SBI calls.
-|0x00000008 to 0x0000007C, multiples of 4|T-SBI calls that are not instructions, in <<t-tsbi>>.  The others are reserved for future T-SBI calls.
+|Bits 1:0 = 11|T-SBI calls that are instructions: the CSR and memory calls in <<t-tsbi>>.  Other instruction encodings are reserved for future T-SBI calls.
+|0x00000004 to 0x0000007C, multiples of 4|T-SBI calls that are not instructions: TSBI_ECALL_TEST, TSBI_HALT and TSBI_PUTCHAR in <<t-tsbi>>.  The others are reserved for future T-SBI calls.
 |0x00000080 to 0x000000FC, multiples of 4|The S-mode program's own calls, such as a test framework's mode switches.  The T-SBI will not define them, and a T-SEE must serve none of them.
 |0x00001000 to 0x00001FFC, multiples of 4|Vendor calls.  A T-SEE may serve vendor calls in this range and must declare each one (see <<tsbi-facts>>).  The T-SBI will not define them.  A certification test must not depend on a vendor call.
 |0x00000001 to 0x00000005, 0x12000073|Reserved for ACT's existing calls (see <<act-calls>>).  A T-SEE must serve none of them.
@@ -234,8 +239,6 @@ For example, a DUT may implement no `time` CSR in hardware, although the profile
 
 A T-SEE must declare the instructions that it emulates (see <<tsbi-facts>>).
 
-The T-SEE must not record traps in memory.  A test that checks a trap records it in the S-mode program, which receives every trap that the tests expect.
-
 [[tsbi-unsupported]]
 === Unsupported Calls
 
@@ -270,6 +273,8 @@ Why the required M-mode CSRs follow a rule:: The required set is every M-mode CS
 Why delegation is fixed:: Changing `medeleg` or `mideleg` below M-mode changes where the S-mode program's own traps go.  A test that needs other delegation is an M-mode test.
 
 Why TSBI_PUTCHAR and TSBI_HALT:: The console and halt devices can be anywhere in physical memory, including above the range that a translation mode can map, such as 2^38^ bytes for Sv39.  If the S-mode program accessed them, it would have to map them into every page table it uses.  With these calls it needs no knowledge of them.  TSBI_PUTCHAR takes a character rather than a string pointer because a pointer would be a virtual address of the S-mode program.
+
+Why the encoding rule:: A T-SEE, or anyone checking one, can classify every code that reaches M-mode by its bits 1:0 alone: an instruction to perform in M-mode, or a call with its own effect.  The rule stays simple as calls are added.  So TSBI_ECALL_TEST does not use the encoding of `ecall`, which a T-SEE must not execute in M-mode.
 
 Why TSBI_ECALL_TEST records nothing:: Recording a trap needs the test framework's data layout, which a T-SEE must not depend on.
 

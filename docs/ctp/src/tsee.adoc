@@ -51,12 +51,12 @@ The DUT-specific data in `RVMODEL_DATA_SECTION`, such as `tohost`, belongs to th
 
 The M-mode trap handler serves a call as follows:
 
-* TSBI_ECALL_TEST, TSBI_HALT and TSBI_PUTCHAR are matched by their operation codes.
-* Every other operation code is an instruction encoding.  The handler looks it up in a table of approved instructions, and executes the table's copy of the instruction, so it needs no self-modifying code.  The CSR part of the table is sorted by CSR number and searched with a binary search.
+* A code whose bits 1:0 are 00 is matched against TSBI_ECALL_TEST, TSBI_HALT and TSBI_PUTCHAR.
+* A code whose bits 1:0 are 11 is an instruction encoding.  The handler looks it up in a table of approved instructions, and executes the table's copy of the instruction, so it needs no self-modifying code.  The CSR part of the table is sorted by CSR number and searched with a binary search.
 * Before a CSR write to `mstatus` or `mseccfg`, the handler masks `a1` so that the reserved fields keep their values, and it restores `a1` afterwards.
 * TSBI_PUTCHAR copies the character, with a terminating NUL, into a buffer in the T-SEE's memory, and runs `RVMODEL_IO_WRITE_STR` on the buffer.
 * TSBI_HALT runs `RVMODEL_HALT_PASS` or `RVMODEL_HALT_FAIL`.
-* An operation that is not in the table ends the test: the handler prints the operation code with `RVMODEL_IO_WRITE_STR` and runs `RVMODEL_HALT_FAIL`.
+* Any other code ends the test: the handler prints the operation code with `RVMODEL_IO_WRITE_STR` and runs `RVMODEL_HALT_FAIL`.
 
 Because the handler runs `RVMODEL_HALT_*` and `RVMODEL_IO_WRITE_STR` inside the trap handler, those macros must not make T-SBI calls themselves.
 
