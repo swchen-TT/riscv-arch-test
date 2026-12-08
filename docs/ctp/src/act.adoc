@@ -48,7 +48,7 @@ S-mode CSR initialization includes
 
 The boot process ends in S-mode if the BOOT_TO_SMODE symbol is defined in the test (for tests intended to run in supervisor mode).
 
-If the test is not intended to run in S-mode, and U-mode is supported, ACT's S-mode runtime runs `RVTEST_BOOT_TO_UMODE`, which switches to U-mode with `RVTEST_GOTO_UMODE` from HS-mode, without a trap.
+If the test is not intended to run in S-mode, and U-mode is supported, ACT's S-mode runtime runs `RVTEST_BOOT_TO_UMODE`, which enters U-mode for the whole test body.  This is the one switch that does not return; the test body then starts in U-mode.
 
 Finally, `rvmodel_boot` clears the trap counter and runs `RVTEST_INIT_REGS`, which initializes the integer, floating-point and vector registers, then sets up the signature pointer and checks a canary if applicable. It then jumps to `rvtest_code_begin` to start the test.
 
@@ -66,9 +66,9 @@ Some `RVTEST` macros check if corresponding `RVMODEL` macros are defined and inv
 [[act-calls]]
 === ACT Calls
 
-ACT's trap handlers serve an additional set of calls. Most change between privilege modes.
+ACT's trap handlers serve an additional set of calls: the mode blocks of <<act-mode-blocks>>, and RVTEST_SFENCE_VMA.
 
-ACT calls use the T-SBI calling convention and register usage (see <<tsbi-registers>>), but they are not T-SBI calls.  The T-SBI reserves their operation codes (see <<tsbi-reserved>>).  Code outside ACT, including the RVMODEL macros, must not use them.
+ACT calls use the T-SBI calling convention and register usage (see <<tsbi-registers>>), but they are not T-SBI calls.  Their operation codes are in the range that the T-SBI reserves for the S-mode program's own calls, except RVTEST_SFENCE_VMA (see <<tsbi-reserved>>).  Code outside ACT, including the RVMODEL macros, must not use them.
 
 [[t-act-calls]]
 .ACT Calls
@@ -77,29 +77,49 @@ ACT calls use the T-SBI calling convention and register usage (see <<tsbi-regist
 [%AUTOWIDTH]
 |===
 |Function Name|Operation(`a0`)|Description
-|RVTEST_GOTO_MMODE|0x00000001|Switches to M-mode and resumes at the physical address in `a1`.  Only in a test that boots to M-mode.
-|RVTEST_GOTO_SMODE|0x00000002|Switches to S-mode (HS-mode when H is implemented) and resumes at the address in `a1`, as S-mode translates it.
-|RVTEST_GOTO_UMODE|0x00000003|Switches to U-mode and resumes at the address in `a1`, as U-mode translates it.
-|RVTEST_GOTO_VSMODE|0x00000004|Switches to VS-mode and resumes at the address in `a1`, as VS-mode translates it.  Requires H.
-|RVTEST_GOTO_VUMODE|0x00000005|Switches to VU-mode and resumes at the address in `a1`, as VU-mode translates it.  Requires H.
+|RVTEST_RUN_IN|0x00000080|Enters a mode block.  `a1` is the block's mode: 1 for M, 2 for S (HS with H), 3 for U, 4 for VS, 5 for VU.  `a2` is the address of the block's first instruction as the block's mode sees it, or 0 if that mode sees it at the same address as the caller.
+|RVTEST_RUN_END|0x00000084|Ends the innermost mode block.
+|RVTEST_RUN_END_TO|0x00000088|Ends mode blocks until the code runs in the mode in `a1` again, which must be the mode of an enclosing block or the boot mode.
 |RVTEST_SFENCE_VMA|0x12000073|Executes `sfence.vma x0, x0` in S/HS-mode for a U-mode caller, which cannot execute `sfence.vma` itself, for example after setting `satp` with TSBI_CSR_WRITE. For a VS-mode or VU-mode caller, it flushes the HS-mode translations, not the guest's VS-stage translations. A VU-mode test that changes `vsatp` must switch to VS-mode or HS-mode to flush its translations. Requires S-mode.
 |===
 
-`tests/env/tsbi.h` defines these operation codes as `TSBI_GOTO_MMODE` through `TSBI_GOTO_VUMODE` and `TSBI_SFENCE_VMA`.
+ACT's earlier calls RVTEST_GOTO_MMODE to RVTEST_GOTO_VUMODE (operations 0x00000001 to 0x00000005) switch modes without returning.  They remain until ACT's tests use mode blocks, and they follow the same rules as the calls above.
 
-[[act-mode-switch]]
-==== Mode Switches
+[[act-mode-blocks]]
+==== Mode Blocks
 
-A mode switch is served by the software that owns the more privileged of the caller's mode and the target mode:
+A test runs code in another privilege mode inside a mode block:
 
-* Between S-mode and U-mode, between HS-mode and VS-mode or VU-mode, and between VS-mode and VU-mode: ACT's S-mode runtime.  A caller in U-mode, VS-mode or VU-mode makes an `ecall`, which `medeleg` delegates to the S-mode runtime.  A caller in HS-mode switches without a trap: the `RVTEST_GOTO_*_FROM_HS` macros enter the S-mode runtime directly, with the same registers as the `ecall`.  Either way, the runtime writes `sepc`, `sstatus.SPP` and `hstatus.SPV` and executes `sret`.  The VS-mode handler serves a switch between VS-mode and VU-mode itself.
-* To or from M-mode: ACT's M-mode trap handler, in a test that boots to M-mode.  That handler belongs to the test, not to a T-SEE.  A test that boots to S-mode or U-mode does not enter M-mode.  It reaches M-mode state through T-SBI calls.
+[source]
+----
+  RVTEST_RUN_IN UMODE        // enter U-mode at the next instruction
+    ...                      // the block body, in U-mode
+  RVTEST_RUN_END             // return to the enclosing mode at the next instruction
+----
 
-A T-SEE serves none of these calls.  One that reaches it from HS-mode ends the test, so a caller in HS-mode must use the `_FROM_HS` form.
+* A block returns to the mode it was entered from.  So the mode of every line of a test is known when the test is written: the boot mode outside any block, and the block's mode inside one.
+* The block's mode can be lower or higher than the enclosing mode, for example a U-mode block in HS-mode code, or an S-mode block in a test that boots to U-mode.
+* Blocks nest at most three deep, for example a VU-mode block inside a VS-mode block inside HS-mode code.  `RVTEST_RUN_END_TO <mode>` ends every block back to the one entered from `<mode>`, like a `longjmp` to an outer frame.
+* A test body ends in its boot mode, outside any block.  The macros count the open blocks while the test is assembled, and the build stops if a test ends inside a block or nests blocks more than three deep.
+* A test that needs a switch that does not fit a block arranges its code into blocks that do.  For example, a walk from VU-mode to U-mode ends the guest blocks and enters a U-mode block.
 
-The handler resumes the caller at the address in `a1`: it writes `a1` to `xepc` and returns with `xret`.  The `RVTEST_TSBI_GOTO_*` macros pass the address of the instruction after the call, which is correct when the caller's mode and the target mode map the code at the same address.  A test that runs code at a different address in the target mode passes that address instead.
+The runtime that owns the more privileged of the two modes performs both switches: ACT's S-mode runtime for S-mode, U-mode, VS-mode and VU-mode, and ACT's M-mode trap handler in a test that boots to M-mode.  A T-SEE is never involved.  Because the macros know both modes, each switch uses the cheapest mechanism:
 
-NOTE: A mode switch is not a T-SBI call, because only a switch into or out of M-mode needs M-mode, and an S-mode program does not need either: it reaches M-mode state through T-SBI calls, and a test that needs to run in M-mode boots to M-mode.  The resume address is an argument because only the caller knows where its code is in the target mode's address space.  When the handler derived it from the `ecall`, a switch to M-mode needed the caller's code to be identity mapped, because M-mode does not translate, and a switch between a translated mode and an alias needed the handler to know the test's code layout.
+[options=header]
+[cols="2, 3, 3", options=header]
+|===
+|Block|Entering|Ending
+|Lower than the enclosing mode (HS to U, HS to VS, VS to VU, M to S)|The runtime's own mode enters it with `xret`, without a trap.|An `ecall` from the block's mode to the runtime that entered it.
+|Higher than the enclosing mode (U to S, VU to VS)|An `ecall` from the enclosing mode to the runtime.|The runtime's own mode returns with `xret`, without a trap.
+|===
+
+When a switch needs no trap, the macro jumps into the runtime with the same registers that the `ecall` would pass.
+
+Addresses:: Entering a block, the runtime records two addresses of the body's first instruction: the one the enclosing mode sees, which is the instruction after `RVTEST_RUN_IN`, and the one the block's mode sees.  The second is the same address unless the test names it with `RVTEST_RUN_IN <mode>, <entry>`, for a body that the block's mode reaches at an alias.  Ending the block, the runtime resumes the enclosing mode at the instruction after `RVTEST_RUN_END`, at the same offset from the start of the body.  So a body is contiguous code that both modes see with the same layout, and the runtime never reads page tables.
+
+State:: Entering and ending a block change the privilege mode and the PC.  The macros clobber `a0` to `a2` and `ra`, and preserve every other register.  The interrupt-enable bit of the runtime's own mode, `sstatus.SIE` (or `mstatus.MIE` in a test that boots to M-mode), keeps its value across both switches.  After a switch, `SPIE` (`MPIE`) is 1 and `SPP` and `hstatus.SPV` (`MPP` and `MPV`) are unspecified.  Every other field of `sstatus`, `hstatus`, `vsstatus` and `mstatus` keeps its value.
+
+NOTE: Mode blocks replace ACT's earlier switches, which changed the mode of all the code after them.  Code after such a switch did not know its own mode, so every switch had to be an `ecall`, which reached the T-SEE from HS-mode, and the end of each test had to find its way back to S-mode.  Each handler also had to translate the resume address into the target mode's view, which meant reading ACT's code-alias bookkeeping and `satp`.  A block keeps every line's mode fixed, records the return point while it still runs in the enclosing mode, and lets each test end where it started.  A test that depended on a switch copying `xPIE` into `xIE` sets the interrupt enable it needs explicitly.
 
 NOTE: RVTEST_SFENCE_VMA is an ACT call rather than a T-SBI call because an M-mode handler never needs to serve it. Code in S-mode or HS-mode executes `sfence.vma` directly. An `ecall` from U-mode, VS-mode or VU-mode reaches the ACT S/HS-mode handler, which executes the fence itself. If `medeleg` cannot delegate the `ecall`, a DUT-specific M-mode handler can forward it to S-mode like any other trap that is not a T-SBI call, so it does not need to implement the fence. The reference M-mode handler executes the fence itself in that case.
 
@@ -131,12 +151,8 @@ The following macros are defined in `tests/env/rvtest_tsbi.h` for developer conv
 * RVTEST_TSBI_SFENCE_VMA
 +
 `csr` is the 12-bit CSR number (e.g. `CSR_MIP` from `encoding.h`) and `imm` is a constant that the macro loads into `a1` with `li` before the call.
-* RVTEST_TSBI_GOTO_MMODE
-* RVTEST_TSBI_GOTO_SMODE
-* RVTEST_TSBI_GOTO_UMODE
-* RVTEST_TSBI_GOTO_VSMODE
-* RVTEST_TSBI_GOTO_VUMODE
-* RVTEST_GOTO_SMODE_FROM_HS, RVTEST_GOTO_UMODE_FROM_HS, RVTEST_GOTO_VSMODE_FROM_HS, RVTEST_GOTO_VUMODE_FROM_HS: the same switches for a caller known to run in HS-mode, without a trap
+* RVTEST_RUN_IN mode [, entry], RVTEST_RUN_END and RVTEST_RUN_END_TO mode: the mode blocks of <<act-mode-blocks>>.  `mode` is SMODE, UMODE, VSMODE, VUMODE or MMODE.
+* RVTEST_TSBI_GOTO_MMODE to RVTEST_TSBI_GOTO_VUMODE: ACT's earlier switches, until its tests use blocks.
 * RVTEST_TSBI_LW: performs `lw a0, 0(a1)` with machine-mode privileges.  Returns result in `a0`.  Used to read `mtime` or access other memory-mapped I/O.
 * RVTEST_TSBI_LWP4: performs `lw a0, 4(a1)` with machine-mode privileges.  Returns result in `a0`.  Used to read `mtime` or access other memory-mapped I/O.
 * RVTEST_TSBI_LD: performs `ld a0, 0(a1)` with machine-mode privileges.  Returns result in `a0`.  Used to read `mtime` or access other memory-mapped I/O. RV64 only.

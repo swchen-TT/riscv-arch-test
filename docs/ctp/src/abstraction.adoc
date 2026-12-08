@@ -132,7 +132,7 @@ After entry, the T-SEE handles each trap that reaches M-mode in one of three way
 
 The T-SEE records no trap in memory.  A test that checks a trap records it in the S-mode program, which takes every trap that the tests expect.
 
-NOTE: A T-SEE does not serve ACT's calls (see <<act-mode-switch>>).  ACT's tests that boot to M-mode use the reference M-mode trap handler as their own.  That use is outside this section, which covers only harts that implement S-mode and tests that do not boot to M-mode.
+NOTE: A T-SEE does not serve ACT's calls (see <<act-mode-blocks>>).  ACT's tests that boot to M-mode use the reference M-mode trap handler as their own.  That use is outside this section, which covers only harts that implement S-mode and tests that do not boot to M-mode.
 
 [[rvmodel-macros]]
 === RVMODEL DUT-Specific Macros
@@ -237,7 +237,7 @@ To skip a type of access fault, do not define `RVMODEL_ACCESS_FAULT_ADDRESS`, an
 `RVMODEL_HALT_PASS`, `RVMODEL_HALT_FAIL` and `RVMODEL_IO_WRITE_STR` run in M-mode: in the T-SEE when it serves TSBI_HALT or TSBI_PUTCHAR, and in ACT's end-of-test code after it returns to M-mode. The T-SEE runs them inside its trap handler, so they must not make T-SBI calls. On a DUT that does not define `STANDARD_SM_SUPPORTED`, there is no trap handler, and they run in the mode of the test.
 
 [NOTE]
-If another macro needs machine mode privileges to perform its function but might be called from any mode, it must use T-SBI calls for the accesses that need them.  For example, if RVMODEL_SET_MSW_INT needs machine mode to access the `msip` register, it writes `msip` with TSBI_SW to its physical address.  A macro must not switch to M-mode with an ACT call such as RVTEST_GOTO_MMODE: ACT calls are not part of the T-SBI, so a T-SEE does not serve them, and a T-SBI store does the same job.
+If another macro needs machine mode privileges to perform its function but might be called from any mode, it must use T-SBI calls for the accesses that need them.  For example, if RVMODEL_SET_MSW_INT needs machine mode to access the `msip` register, it writes `msip` with TSBI_SW to its physical address.  A macro must not switch modes: the T-SBI has no call that does, and a T-SBI store does the same job.
 
 [[m-mode-dance]]
 ==== The M-Mode Dance
@@ -495,7 +495,9 @@ NOTE: The devices that `RVMODEL_HALT_*` and `RVMODEL_IO_WRITE_STR` use can be an
 [[tsbi-reserved]]
 ==== Reserved Operations
 
-Operations 0x00000001 to 0x00000005 and 0x12000073 are reserved for ACT's calls (see <<act-calls>>).  They are not T-SBI calls, and code outside ACT must not use them.  ACT's own handlers serve them: its S-mode runtime, and its M-mode trap handler in tests that boot to M-mode (see <<act-mode-switch>>).  A T-SEE does not serve them, and a DUT that replaces the reference T-SEE does not need to.  One that reaches the T-SEE ends the test (see <<tsbi-unsupported>>).
+The T-SBI has no call that changes privilege mode.  Below M-mode, the S-mode program switches modes itself: it enters a lower mode with `sret`, and returns from it only through a trap that the S-mode program receives.  A test that needs to run in M-mode boots to M-mode.
+
+Operations 0x00000080 to 0x000000FC that are multiples of 4 are reserved for the S-mode program's own calls, such as a test framework's mode switches.  The T-SBI will not define them.  The S-mode program serves them when they come from U-mode, VS-mode or VU-mode.  A T-SEE does not serve them, and one that reaches the T-SEE ends the test (see <<tsbi-unsupported>>).  ACT uses some of them for its mode blocks (see <<act-calls>>).  Operation 0x12000073 is reserved for ACT's RVTEST_SFENCE_VMA, and operations 0x00000001 to 0x00000005 for ACT's earlier mode switches until ACT stops using them.
 
 [[tsbi-unsupported]]
 ==== Unsupported Calls
