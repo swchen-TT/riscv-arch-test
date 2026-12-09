@@ -42,7 +42,7 @@ The reference T-SEE then:
 [[tsee-reference-memory]]
 === Memory and Packaging
 
-The reference T-SEE uses the linked entry form (see <<tsee-entry-forms>>).  Its code and data occupy one range, which it declares as its only reserved range.  In ACT's build, the DUT configuration states that range (see <<act-platform-facts>>), and the linker script places the T-SEE inside it and the S-mode program outside it.
+The reference T-SEE is linked with the S-mode program into one image, whose entry is the T-SEE's, and it finds `tsee_smode_entry_point` by its symbol.  Its code and data occupy one range of main memory.  In ACT's build, the DUT configuration states that range (see <<act-platform-facts>>), and the linker script places the T-SEE inside it and the S-mode program outside it.
 
 The DUT-specific data in `RVMODEL_DATA_SECTION`, such as `tohost`, belongs to the T-SEE and lies in its range.
 
@@ -57,8 +57,6 @@ The M-mode trap handler serves a call as follows:
 * TSBI_PUTCHAR copies the character, with a terminating NUL, into a buffer in the T-SEE's memory, and runs `RVMODEL_IO_WRITE_STR` on the buffer.
 * TSBI_HALT runs `RVMODEL_HALT_PASS` or `RVMODEL_HALT_FAIL`.
 * Any other code ends the test: the handler prints the operation code with `RVMODEL_IO_WRITE_STR` and runs `RVMODEL_HALT_FAIL`.
-
-Because the handler runs `RVMODEL_HALT_*` and `RVMODEL_IO_WRITE_STR` inside the trap handler, those macros must not make T-SBI calls themselves.
 
 [[m-mode-dance]]
 === Forwarding Traps
@@ -75,52 +73,17 @@ Any other trap prints `mcause`, `mepc` and `mtval` and ends the test with `RVMOD
 [[invisible-traps]]
 === Invisible Trap Emulation
 
-A DUT can use an invisible trap to emulate an instruction that is not implemented in hardware or has a known bug.  When invisible traps are enabled, every illegal-instruction exception goes to M-mode first, for possible emulation, and the handler forwards it to the S-mode program if it is not emulated.  Invisible traps are enabled when `RVMODEL_INVISIBLE_TRAP_HANDLER` is defined, or when the DUT does not implement the `time` CSR.  In the second case, the reference T-SEE emulates `time` and `timeh` from `mtime`: it adds `htimedelta` in VS-mode and VU-mode and applies the `mcounteren`, `hcounteren` and `scounteren` checks.  In either case, the DUT configuration declares the emulated instructions (see <<tsbi-facts>>).
+The reference T-SEE emulates instructions with invisible traps.  When invisible traps are enabled, every illegal-instruction exception goes to M-mode first, for possible emulation, and the handler forwards it to the S-mode program if it is not emulated.  Invisible traps are enabled when `RVMODEL_INVISIBLE_TRAP_HANDLER` is defined, or when the DUT does not implement the `time` CSR.  In the second case, the reference T-SEE emulates `time` and `timeh` from `mtime`: it adds `htimedelta` in VS-mode and VU-mode and applies the `mcounteren`, `hcounteren` and `scounteren` checks.  In ACT, the DUT configuration lists the emulated instructions (see <<act-platform-facts>>).
 
-`RVMODEL_INVISIBLE_TRAP_HANDLER` takes five registers:
-
-* `_PC_REG`: the trapping PC.  Read only.
-* `_INSTRUCTION_REG`: the trapping instruction.  Read only.
-* `_ACTION_REG`: the action the handler takes next.  It is 0 when the macro starts.
-* `_DEST_REG`: the destination register number for action 2.
-* `_VALUE_REG`: the value to write for action 2.
-
-The macro sets `_ACTION_REG` to one of these actions:
-
-* `0`: Not handled.  The handler continues with normal trap handling.
-* `1`: Handled, and all architectural state is written.  The handler resumes after the instruction.
-* `2`: Handled, with a register result.  The handler writes `_VALUE_REG` to the register numbered `_DEST_REG` and resumes after the instruction.
-* `3`: The instruction raises a virtual-instruction exception, taken in HS-mode if `medeleg` delegates it and in M-mode otherwise.  Valid only with H.
-
-Any other action is an error.  Action 2 exists because the handler restores the integer registers when it returns, which would undo a direct write.  Floating-point and vector registers are not restored, so the macro can write them directly.
-
-This example emulates a read of custom CSR `0xBC0`, which returns 42.  It accepts CSRRS, CSRRC, CSRRSI and CSRRCI only with `rs1` or `uimm` equal to zero; the mask ignores the `rd` field and bit 12 of the function code.
-
-[source,c]
-----
-#define RVMODEL_INVISIBLE_TRAP_HANDLER(_PC_REG, _INSTRUCTION_REG, _ACTION_REG, _DEST_REG, _VALUE_REG) \
-  li  _VALUE_REG, INSN_FIELD_CSR | INSN_FIELD_RS1 | INSN_FIELD_OPCODE | (2 << 12); \
-  and _DEST_REG, _INSTRUCTION_REG, _VALUE_REG;                                         \
-  li  _VALUE_REG, (0xBC0 << 20) | (2 << 12) | 0x73;                                   \
-  bne _DEST_REG, _VALUE_REG, 1f;                                                       \
-  li  _VALUE_REG, 42;                                                                  \
-  srli _DEST_REG, _INSTRUCTION_REG, 7;                                                  \
-  andi _DEST_REG, _DEST_REG, 0x1F;                                                     \
-  li  _ACTION_REG, 2;                                                                  \
-1:
-----
-
-`RVTEST_INVISIBLE_TIME_HANDLER` in `tests/env/rvtest_invisible_trap_handler.h` uses the same interface and is a larger example.
+`RVMODEL_INVISIBLE_TRAP_HANDLER` has the interface in <<rvmodel-invisible-trap>>.  `RVTEST_INVISIBLE_TIME_HANDLER` in `tests/env/rvtest_invisible_trap_handler.h` uses the same interface and is a larger example.
 
 [[tsee-reference-macros]]
 === DUT-Specific Macros It Uses
 
-The reference T-SEE calls these DUT-specific macros (see <<rvmodel-tsee>>):
+The reference T-SEE makes use of these DUT-specific macros (see <<rvmodel-m>>):
 
 * `RVMODEL_BOOT`, `RVMODEL_IO_INIT` and `RVMODEL_BOOT_TO_MMODE` during boot;
 * `RVMODEL_HALT_PASS`, `RVMODEL_HALT_FAIL` and `RVMODEL_IO_WRITE_STR` for TSBI_HALT, TSBI_PUTCHAR and failure reports;
 * `RVMODEL_INVISIBLE_TRAP_HANDLER` for invisible traps;
 * `RVMODEL_DATA_SECTION` for the data those macros use;
 * `RVMODEL_MTIME_ADDRESS` when it emulates `time`.
-
-A DUT with its own T-SEE does the same work in whatever way it chooses, and need not define the macros that only the reference T-SEE uses.

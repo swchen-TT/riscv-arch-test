@@ -77,4 +77,4 @@ PMP region.
 
 * Test Suite: A collection of coverage and test files to test a particular extension, base ISA, or other major feature (e.g. Exceptions).  Also includes a test plan and a mapping of normative rules to coverpoints.
 
-* RVMODEL DUT-Specific Macros: A set of macros that perform _semihosting_/_trick box_ functions such as booting the DUT, sending interrupts, and logging results. The macros are defined in <<rvmodel-macros, RVMODEL DUT-Specific Macros>>.
+* RVMODEL DUT-Specific Macros: A set of macros that perform _trick box_ functions such as booting the DUT, sending interrupts, and logging results. The macros are defined in <<rvmodel-macros, RVMODEL DUT-Specific Macros>>.

@@ -1,14 +1,14 @@
 [[rvmodel-macros]]
 == DUT-Specific Macros (RVMODEL)
 
-Each DUT provides a set of macros for functions that the ISA does not define: booting the platform, writing to a console, ending a test, and raising interrupts.  These macros are sometimes called _semihosting_ or _trick box_ functions.  Their names begin with `RVMODEL_`, and the DUT defines them in `rvmodel_macros.h`.
+Each DUT provides a set of macros for functions that the ISA does not define: booting the platform, writing to a console, ending a test, and raising interrupts.  These are sometimes called _trick box_ functions.  Their names begin with `RVMODEL_`, and the DUT defines them in `rvmodel_macros.h`.
 
-The macros depend on the SoC or the testbench.  For example, a SoC with a 16550-compatible UART writes a character to the UART's transmit holding register, while a testbench might watch for writes to a particular address and print the byte written there.
+NOTE: The macros depend on the SoC or the testbench.  For example, a SoC with a 16550-compatible UART writes a character to the UART's transmit holding register, while a testbench might watch for writes to a particular address and print the byte written there.
 
-The macros have two kinds of users:
+The macros fall into two groups:
 
-* *M-mode software*, such as the T-SEE (see <<rvmodel-tsee>>).  The reference T-SEE uses these macros to boot, print and halt.  A DUT that provides its own T-SEE does that work in its own way and need not define the macros that only the reference T-SEE uses.
-* *Tests*, through a test framework (see <<rvmodel-test>>).  These macros raise and clear interrupts and describe the platform's devices, and every DUT that runs the tests provides them.
+* *Macros for tests* (see <<rvmodel-test>>) raise and clear interrupts and describe the platform's devices.  Every DUT that runs the tests provides them.
+* *M-mode macros* (see <<rvmodel-m>>) boot the platform, print and end a test.  M-mode software, such as a T-SEE or a test framework's M-mode runtime, uses them.
 
 [[rvmodel-dependencies]]
 === Framework Independence
@@ -18,30 +18,9 @@ The macros have two kinds of users:
 [[rvmodel-registers]]
 === Register Usage
 
-Unless its definition says otherwise, a macro may clobber `a0`, `a1`, `a2` and its register arguments, and must preserve all other registers, including `ra`.  Its callers can then keep values in other registers, and can call a macro from a routine that returns with `ret` (see <<tsbi-registers>>).
+Unless its definition says otherwise, a macro may clobber `a0`, `a1`, `a2` and its register arguments, and must preserve all other registers, including `ra`.
 
-[[rvmodel-tsee]]
-=== Macros for M-mode Software
-
-These macros run in M-mode.  The reference T-SEE uses them (see <<tsee-reference-macros>>).  A test framework's M-mode runtime may also use `RVMODEL_HALT_*` and `RVMODEL_IO_WRITE_STR`, in tests that boot to M-mode and on harts without S-mode, where no T-SEE runs.  Below M-mode, a test ends and prints only through TSBI_HALT and TSBI_PUTCHAR.
-
-The T-SEE may run these macros inside its trap handler, so they must not make T-SBI calls.  On a DUT without a standard M-mode and without S-mode, such as an RV32I microcontroller, there is no trap handler, and `RVMODEL_HALT_*` and `RVMODEL_IO_WRITE_STR` run in the mode of the test.
-
-[[t-rvmodel-tsee]]
-.Macros for M-mode Software
-[options=header]
-[cols="2, 4, 2", options=header]
-|===
-|Macro|Definition|When it can be omitted
-|RVMODEL_BOOT|DUT-specific boot code, such as turning on a phase-locked loop or a DRAM controller, or initializing custom state.  It must preserve `ra`; it may clobber any other register.  When it ends, the hart is in M-mode, with each lower mode's XLEN and endianness equal to M-mode's.|If no boot code is needed, or a separate bootloader does the work before it loads the test image.
-|RVMODEL_BOOT_TO_MMODE|Replaces the reference T-SEE's M-mode CSR initialization, for a DUT with a custom M-mode.  It leaves interrupts disabled and the CSRs in the state that <<t-tsee-handoff-csrs>> requires.  When the DUT declares a standard M-mode, the reference T-SEE still installs its trap handler after it.|For a standard M-mode, and for a DUT with no M-mode CSRs.
-|RVMODEL_IO_INIT(_R1, _R2, _R3)|Initializes the console, for example a UART's baud rate and flow control.  `_R1` to `_R3` are temporary registers.|If the console needs no initialization.
-|RVMODEL_IO_WRITE_STR(_R1, _R2, _R3, _STR_PTR)|Writes the NUL-terminated ASCII string at the address in `_STR_PTR` to the console.  `_R1` to `_R3` are temporary registers.|Only if the console is unavailable and the DUT reports results another way, such as through the testbench or LEDs that RVMODEL_HALT controls.  Certification requires a console.
-|RVMODEL_HALT_PASS|Ends the test with a pass indication.  In simulation, it should end the simulation.|Never.
-|RVMODEL_HALT_FAIL|Ends the test with a fail indication.  In simulation, it should end the simulation.|Never.
-|RVMODEL_DATA_SECTION|Data that the macros above use, such as the `tohost` and `fromhost` words of HTIF.  The T-SEE places it in its own memory.|If the macros need no data.
-|RVMODEL_INVISIBLE_TRAP_HANDLER(_PC_REG, _INSTRUCTION_REG, _ACTION_REG, _DEST_REG, _VALUE_REG)|Emulates an instruction in the reference T-SEE's invisible-trap handler.  See <<invisible-traps>>.|If the DUT needs no invisible-trap emulation.
-|===
+NOTE: Because a macro preserves `ra`, a subroutine can run a macro and still return with `ret`.  Its caller can also keep values in any register other than `a0` to `a2` across the macro.
 
 [[rvmodel-test]]
 === Macros for Tests
@@ -120,7 +99,66 @@ Each region must be at least 128 bytes.  If vector fault-only-first loads are te
 
 A test framework calls the interrupt macros without `_M` from any mode below M-mode, and the `_M` versions from M-mode, including from its own M-mode trap handler in tests that boot to M-mode.  Below M-mode, it reads and writes the registers at `RVMODEL_MSIP_ADDRESS`, `RVMODEL_MTIME_ADDRESS` and `RVMODEL_MTIMECMP_ADDRESS` with the T-SBI memory calls.  A test that accesses an `RVMODEL_ACCESS_FAULT_ADDRESS*` region with address translation on maps the region itself.
 
-<<act-runtime>> describes how ACT's tests use the macros.
+<<act-rvmodel>> lists the macros that ACT uses.
+
+[[rvmodel-m]]
+=== M-mode Macros
+
+These macros run in M-mode.  M-mode software may run them inside its trap handler, so they must not make T-SBI calls.  Below M-mode, a test prints and ends only through TSBI_PUTCHAR and TSBI_HALT (see <<t-tsbi>>).
+
+A DUT defines the M-mode macros that M-mode software on it uses.  A DUT whose own T-SEE boots, prints and halts by its own means needs these macros only for its other M-mode software, such as a test framework's runtime for tests that boot to M-mode.  The last column of <<t-rvmodel-m>> applies to a macro that is used.
+
+[[t-rvmodel-m]]
+.M-mode Macros
+[options=header]
+[cols="2, 4, 2", options=header]
+|===
+|Macro|Definition|When it can be omitted
+|RVMODEL_BOOT|DUT-specific boot code, such as turning on a phase-locked loop or a DRAM controller, or initializing custom state.  It must preserve `ra`; it may clobber any other register.  When it ends, the hart is in M-mode, with each lower mode's XLEN and endianness equal to M-mode's.|If no boot code is needed, or a separate bootloader does the work before it loads the test image.
+|RVMODEL_BOOT_TO_MMODE|Initializes the M-mode CSRs of a custom M-mode, in place of the standard initialization.  It leaves interrupts disabled and the CSRs in the state that <<t-tsee-handoff-csrs>> requires.|For a standard M-mode, and for a DUT with no M-mode CSRs.
+|RVMODEL_IO_INIT(_R1, _R2, _R3)|Initializes the console, for example a UART's baud rate and flow control.  `_R1` to `_R3` are temporary registers.|If the console needs no initialization.
+|RVMODEL_IO_WRITE_STR(_R1, _R2, _R3, _STR_PTR)|Writes the NUL-terminated ASCII string at the address in `_STR_PTR` to the console.  `_R1` to `_R3` are temporary registers.|Only if the console is unavailable and the DUT reports results another way, such as through the testbench or LEDs that RVMODEL_HALT controls.  Certification requires a console.
+|RVMODEL_HALT_PASS|Ends the test with a pass indication.  In simulation, it should end the simulation.|Never.
+|RVMODEL_HALT_FAIL|Ends the test with a fail indication.  In simulation, it should end the simulation.|Never.
+|RVMODEL_DATA_SECTION|Data that the macros above use, such as the `tohost` and `fromhost` words of HTIF.  The M-mode software that uses the macros places it in its own memory.|If the macros need no data.
+|RVMODEL_INVISIBLE_TRAP_HANDLER(_PC_REG, _INSTRUCTION_REG, _ACTION_REG, _DEST_REG, _VALUE_REG)|Emulates an instruction when an illegal-instruction exception reaches M-mode.  See <<rvmodel-invisible-trap>>.|If the DUT needs no instruction emulation.
+|===
+
+[[rvmodel-invisible-trap]]
+==== Invisible Trap Handler
+
+A DUT can use an invisible trap to emulate an instruction that is not implemented in hardware or has a known bug.  M-mode software runs `RVMODEL_INVISIBLE_TRAP_HANDLER` when an illegal-instruction exception reaches M-mode, before it handles the trap in any other way.  The macro takes five registers:
+
+* `_PC_REG`: the trapping PC.  Read only.
+* `_INSTRUCTION_REG`: the trapping instruction.  Read only.
+* `_ACTION_REG`: the action that the M-mode software takes next.  It is 0 when the macro starts.
+* `_DEST_REG`: the destination register number for action 2.
+* `_VALUE_REG`: the value to write for action 2.
+
+The macro sets `_ACTION_REG` to one of these actions:
+
+* `0`: Not handled.  The M-mode software continues with normal trap handling.
+* `1`: Handled, and all architectural state is written.  The M-mode software resumes after the instruction.
+* `2`: Handled, with a register result.  The M-mode software writes `_VALUE_REG` to the register numbered `_DEST_REG` and resumes after the instruction.
+* `3`: The instruction raises a virtual-instruction exception, taken in HS-mode if `medeleg` delegates it and in M-mode otherwise.  Valid only with H.
+
+Any other action is an error.  Action 2 exists because the M-mode software restores the integer registers when it returns from the trap, which would undo a direct write.  Floating-point and vector registers are not restored, so the macro can write them directly.
+
+This example emulates a read of custom CSR `0xBC0`, which returns 42.  It accepts CSRRS, CSRRC, CSRRSI and CSRRCI only with `rs1` or `uimm` equal to zero; the mask ignores the `rd` field and bit 12 of the function code.
+
+[source,c]
+----
+#define RVMODEL_INVISIBLE_TRAP_HANDLER(_PC_REG, _INSTRUCTION_REG, _ACTION_REG, _DEST_REG, _VALUE_REG) \
+  li  _VALUE_REG, 0xFFFFA07F; /* csr, rs1, bit 13 and opcode */                     \
+  and _DEST_REG, _INSTRUCTION_REG, _VALUE_REG;                                         \
+  li  _VALUE_REG, (0xBC0 << 20) | (2 << 12) | 0x73;                                   \
+  bne _DEST_REG, _VALUE_REG, 1f;                                                       \
+  li  _VALUE_REG, 42;                                                                  \
+  srli _DEST_REG, _INSTRUCTION_REG, 7;                                                  \
+  andi _DEST_REG, _DEST_REG, 0x1F;                                                     \
+  li  _ACTION_REG, 2;                                                                  \
+1:
+----
 
 [[rvmodel-examples]]
 === Examples

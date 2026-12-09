@@ -1,0 +1,28 @@
+[[test-env-overview]]
+== Running Tests Below M-mode
+
+Certification tests for a profile such as RVA23 run below M-mode, because the profile does not require a portable M-mode.  Four pieces work together to run them:
+
+* The _T-SBI_ (see <<tsbi>>): the interface between the M-mode software and the tests.  It defines how a test requests services that need M-mode, and the state that the tests start in.
+* The _reference T-SEE_ (see <<tsee-reference>>): one implementation of the M-mode side of the T-SBI, for a DUT with a standard M-mode.  A DUT may adapt it or use its own.
+* The _DUT-specific macros_ (see <<rvmodel-macros>>): the platform functions that each DUT provides, such as halting and raising interrupts.
+* _ACT_ (see <<act-runtime>>): the certification test framework, which builds the tests and runs them on its runtime.
+
+At reset, the T-SEE boots the hart in M-mode and enters the S-mode program, which is the test framework's runtime together with its tests.  From then on, the tests reach M-mode only through T-SBI calls.  The DUT-specific macros supply the platform functions to both sides: the M-mode software uses them to boot, print and halt, and the tests use them to raise and clear interrupts.
+
+The T-SBI and the DUT-specific macros are interfaces, and their chapters state requirements.  The reference T-SEE and ACT chapters describe implementations and current practice.  <<tsbi-design>> explains the design of the T-SBI.
+
+[[naming]]
+The prefix of a name tells which piece it belongs to:
+
+[[t-naming]]
+.Name Prefixes
+[options=header]
+[cols="1, 3, 1", options=header]
+|===
+|Prefix|Meaning|Defined by
+|`TSBI_`|T-SBI operation codes and calls|<<tsbi>>
+|`TSEE_`, `tsee_`|The boundary between the T-SEE and the tests, such as entry points|<<tsbi>>
+|`RVMODEL_`, `rvmodel_`|DUT-specific macros|The DUT (see <<rvmodel-macros>>)
+|`RVTEST_`, `rvtest_`|ACT internals.  They are not part of any interface.|ACT
+|===
