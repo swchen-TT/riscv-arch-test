@@ -69,7 +69,7 @@ A call is an `ecall` from S-mode, or from HS-mode when H is implemented, with th
 
 `medeleg` delegates `ecall` from U-mode, VS-mode and VU-mode, so a call made in those modes traps to the S-mode program.  The S-mode program must serve it or forward it to the T-SEE unchanged with its own `ecall`.  So every call has the same effect from every mode.
 
-The T-SBI has no call that changes privilege mode.  The S-mode program switches among the modes below M-mode itself: it enters a lower mode with `sret`, and gets control back through a trap that it receives.
+Apart from the optional TSBI_ENTER_M (see <<tsbi-enter-m>>), the T-SBI has no call that changes privilege mode.  The S-mode program switches among the modes below M-mode itself: it enters a lower mode with `sret`, and gets control back through a trap that it receives.
 
 [[tsbi-codes]]
 ==== Operation Codes
@@ -78,7 +78,7 @@ An operation code is a 32-bit value; on RV64, `a0` holds it zero-extended.  The 
 
 * *0* is never a call.  It is unsupported, so that an uninitialized `a0` ends the test.
 * *Instruction calls*: codes whose bits 1:0 are 11.  The code is a 32-bit instruction encoding, and the call's effect is that instruction executed in M-mode, with the registers that <<t-tsbi>> names.  A T-SEE may serve such a call by executing a copy of the instruction.  The CSR and memory calls are instruction calls.  Other instruction encodings are reserved for future T-SBI calls.
-* *Other T-SBI calls*: multiples of 4 from 0x00000004 to 0x0000007C.  TSBI_ECALL_TEST, TSBI_HALT and TSBI_PUTCHAR use this range.  The other codes in it are reserved for future T-SBI calls.
+* *Other T-SBI calls*: multiples of 4 from 0x00000004 to 0x0000007C.  TSBI_ECALL_TEST, TSBI_HALT, TSBI_PUTCHAR and TSBI_ENTER_M use this range.  The other codes in it are reserved for future T-SBI calls.
 * *S-mode program calls*: multiples of 4 from 0x00000080 to 0x000000FC.  These are the S-mode program's own calls, such as a test framework's mode switches.  The T-SBI will not define them, and a T-SEE must serve none of them.
 * *Vendor calls*: multiples of 4 from 0x00001000 to 0x00001FFC.  A T-SEE may serve its own calls in this range.  The T-SBI will not define them.  A certification test must not depend on a vendor call.
 * *ACT's existing calls*: 0x00000001 to 0x00000005, and 0x12000073 (see <<act-calls>>).  A T-SEE must serve none of them.
@@ -107,6 +107,7 @@ NOTE: An instruction call's code is the instruction that the T-SEE executes on t
 |TSBI_ECALL_TEST|0x00000004|Returns past the `ecall` with the address of the `ecall` in `a0`.  Writes no memory.  It tests an `ecall` to the execution environment; a caller that checks it records `a0` itself.
 |TSBI_HALT|0x00000008|Ends the test.  `a1` = 0 reports a pass; any other value reports a failure.  Does not return.
 |TSBI_PUTCHAR|0x0000000C|Writes the character in bits 7:0 of `a1` to the platform's console.
+|TSBI_ENTER_M|0x00000010|Optional.  Returns in M-mode, with a leave address in `a0`.  See <<tsbi-enter-m>>.
 |===
 
 <csr> is a 12-bit CSR number in bits 31:20 of the operation code.  The memory calls must use the physical address without translation, as M-mode with `mstatus.MPRV` = 0 would.  They are meant for memory-mapped devices such as `mtime`.
@@ -188,8 +189,43 @@ NOTE: For example, a DUT may implement no `time` CSR in hardware, although the p
 [[tsbi-unsupported]]
 === Unsupported Calls
 
-A call is unsupported if its operation code is not a call in <<t-tsbi>> or a vendor call that the T-SEE serves, if it is a CSR call in a form other than the four in <<t-tsbi>>, or if it names a CSR that the T-SEE does not serve.  An unsupported call is an error in the test.  The T-SEE must end the test as a failure and must not return to the caller.  It should report the operation code on the console first.
+A call is unsupported if its operation code is not a call in <<t-tsbi>> or a vendor call that the T-SEE serves, if it is an optional call that the T-SEE does not serve, if it is a CSR call in a form other than the four in <<t-tsbi>>, or if it names a CSR that the T-SEE does not serve.  An unsupported call is an error in the test.  The T-SEE must end the test as a failure and must not return to the caller.  It should report the operation code on the console first.
 
 So a test cannot make a call to find out whether the T-SEE serves it.  A test framework learns which optional CSRs and vendor calls a T-SEE serves, and which instructions it emulates, by means outside this specification.
 
 An S-mode program that receives a call it does not serve must forward it to the T-SEE unchanged, so that an unsupported call has the same result from every mode.  The T-SEE must never pass a call back to the S-mode program.
+
+[[tsbi-enter-m]]
+=== Optional: Entering M-mode
+
+NOTE: This section is a draft under evaluation.
+
+A T-SEE may serve TSBI_ENTER_M, which lets the S-mode program run its own code in M-mode, such as a test framework's M-mode runtime and its tests.  A T-SEE may serve it only on a hart with a standard M-mode.  A test framework learns whether a T-SEE serves it by means outside this specification; if the T-SEE does not, the call is unsupported.  A certification test for a profile that does not require M-mode must not depend on it.
+
+[[tsbi-enter-m-entry]]
+==== Entry
+
+The S-mode program makes the call in S-mode, from code that it can also execute at the same physical address, such as identity-mapped code or code that runs with `satp` = 0.  The call returns at the instruction after the `ecall`, in M-mode, with this state:
+
+* `a0` holds the _leave address_ (below).  All other integer registers are preserved.
+* `mstatus.MIE` and `mstatus.MPRV` are 0.
+* Other M-mode CSRs hold the values that the S-mode program can observe through CSR calls.  The excluded CSRs (see <<t-tsbi-excluded-csrs>>) and the reserved fields (see <<t-tsbi-reserved-fields>>) are unspecified.
+
+Before it returns, the T-SEE saves the M-mode state that it needs in order to resume serving calls.
+
+[[tsbi-enter-m-run]]
+==== Running in M-mode
+
+From then until it leaves, the code owns M-mode.  It may change any M-mode state, including the excluded CSRs, PMP and delegation, and it may install its own trap handler.  It must not write the memory that the T-SEE occupies.
+
+The T-SEE is not involved while the code runs.  T-SBI calls are not available, because an `ecall` from M-mode is not a call.  A trap taken before the code installs its own trap handler reaches the T-SEE and ends the test (see <<tsee-traps>>).
+
+[[tsbi-enter-m-leave]]
+==== Leaving
+
+The code leaves M-mode by jumping to the leave address, in M-mode, with the address to resume at in `ra`.  The T-SEE then:
+
+* restores the excluded CSRs, the reserved fields, and any other M-mode state that it saved on entry, to their values at entry;
+* returns to S-mode at the address in `ra`, with the integer registers other than `a0` preserved.
+
+Other M-mode state, such as the required CSRs in <<t-tsbi-required-csrs>>, keeps the values that the code left.  The requirements of this chapter apply again from the resume address.  If the code returns to a lower mode by any other means, the T-SEE's behavior is unspecified.
