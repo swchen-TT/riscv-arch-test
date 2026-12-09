@@ -13,14 +13,7 @@ The macros have two kinds of users:
 [[rvmodel-dependencies]]
 === Framework Independence
 
-`rvmodel_macros.h` must work with any test framework and any T-SEE.  It may use only:
-
-* its own definitions, including those in other files that the DUT provides with it, such as a header that the vendor generates from its UDB configuration;
-* the names in the riscv-opcodes `encoding.h`, such as `CSR_HSTATUS` and `MSTATUS_MPP`;
-* the `TSBI_` names of <<t-tsbi>>, including `TSBI_CSR_SET(csr)`, `TSBI_CSR_CLEAR(csr)`, `TSBI_CSR_WRITE(csr)` and `TSBI_CSR_READ(csr)`, which take a 12-bit CSR number;
-* macros that the compiler predefines, such as `__riscv_xlen`.
-
-The framework defines the `encoding.h` and `TSBI_` names before it includes `rvmodel_macros.h`.  A macro makes a T-SBI call by loading the operation code into `a0` and executing `ecall`, for example `li a0, TSBI_CSR_READ(CSR_HSTATUS); ecall`.  It must not use a framework's names, such as ACT's `RVTEST_` names, its `LI()` macro, or its `UDB_` configuration parameters.  A value that the UDB configuration also states, such as the number of guest external interrupts, is written in `rvmodel_macros.h` or in a file that the DUT provides, under a name that does not collide with a framework's names.
+`rvmodel_macros.h` must work with any test framework and any T-SEE.  It must not depend on a test framework's internals, such as ACT's `RVTEST_` names.  It may make T-SBI calls (see <<tsbi-calls>>), and may use other files that the vendor provides with it, such as definitions generated from the DUT's UDB configuration.
 
 [[rvmodel-registers]]
 === Register Usage
@@ -34,13 +27,14 @@ These macros run in M-mode.  The reference T-SEE uses them (see <<tsee-reference
 
 The T-SEE may run these macros inside its trap handler, so they must not make T-SBI calls.  On a DUT without a standard M-mode and without S-mode, such as an RV32I microcontroller, there is no trap handler, and `RVMODEL_HALT_*` and `RVMODEL_IO_WRITE_STR` run in the mode of the test.
 
+`rvmodel_macros.h` also defines `STANDARD_SM_SUPPORTED` when the DUT implements a standard M-mode.  It is a flag, not a macro that runs code.  The reference T-SEE and ACT's M-mode runtime use it (see <<tsee-standard-m>>).
+
 [[t-rvmodel-tsee]]
 .Macros for M-mode Software
 [options=header]
 [cols="2, 4, 2", options=header]
 |===
 |Macro|Definition|When it can be omitted
-|`STANDARD_SM_SUPPORTED`|Defined when the DUT implements a standard M-mode (Sm1p11 or later), so that the reference T-SEE can run on it (see <<tsee-standard-m>>).|Leave undefined for a DUT with a custom M-mode or no M-mode CSRs.
 |RVMODEL_BOOT|DUT-specific boot code, such as turning on a phase-locked loop or a DRAM controller, or initializing custom state.  It must preserve `ra`; it may clobber any other register.  When it ends, the hart is in M-mode, with each lower mode's XLEN and endianness equal to M-mode's.|If no boot code is needed, or a separate bootloader does the work before it loads the test image.
 |RVMODEL_BOOT_TO_MMODE|Replaces the reference T-SEE's M-mode CSR initialization, for a DUT with a custom M-mode.  It leaves interrupts disabled and the CSRs in the state that <<t-tsee-handoff-csrs>> requires.  When `STANDARD_SM_SUPPORTED` is defined, the reference T-SEE still installs its trap handler after it.|For a standard M-mode, and for a DUT with no M-mode CSRs.
 |RVMODEL_IO_INIT(_R1, _R2, _R3)|Initializes the console, for example a UART's baud rate and flow control.  `_R1` to `_R3` are temporary registers.|If the console needs no initialization.
@@ -66,6 +60,8 @@ Each interrupt source that a platform controls in its own way has a pair of macr
 
 `_R1` and `_R2` are temporary registers.  The guest external interrupt macros also take `_GEI`, a register that holds the guest external interrupt number, from 1 to GEILEN.  A test framework passes `a0`, `a1` and `a2` for `_GEI`, `_R1` and `_R2`, so the macro can use them as T-SBI arguments.
 
+The machine software interrupt has a standard alternative.  If the platform has a memory-mapped `msip` register, such as in a CLINT or ACLINT, the DUT defines `RVMODEL_MSIP_ADDRESS` (see <<t-rvmodel-test>>), and tests raise and clear the interrupt by writing that register: directly in M-mode, and with TSBI_SW below M-mode.  The `MSW` macros are then not needed, and are not used if defined.  Machine timer interrupts likewise have no macros: tests use `RVMODEL_MTIME_ADDRESS` and `RVMODEL_MTIMECMP_ADDRESS`.
+
 [[t-rvmodel-interrupts]]
 .Interrupt Macros
 [options=header]
@@ -73,7 +69,7 @@ Each interrupt source that a platform controls in its own way has a pair of macr
 |===
 |<source>|Raises or clears|When they can be omitted
 |`MEXT`|The machine external interrupt, `mip.MEIP`, through the platform's interrupt controller.|If machine external interrupts are not tested.
-|`MSW`|The machine software interrupt, `mip.MSIP`.|If `RVMODEL_MSIP_ADDRESS` is defined, or machine software interrupts are not tested.
+|`MSW`|The machine software interrupt, `mip.MSIP`, through a platform-specific controller.|If `RVMODEL_MSIP_ADDRESS` is defined (above), or machine software interrupts are not tested.
 |`SEXT`|The supervisor external interrupt, `mip.SEIP`, through the platform's interrupt controller.|If supervisor external interrupts are not supported.  Tests then use the software-writable `mip.SEIP`.
 |`SSW`|The supervisor software interrupt, `mip.SSIP`, through a platform-specific controller.|If the platform has no such controller.  Tests then use `mip.SSIP`.
 |`GUEST_EXT`|Bit `_GEI` of `hgeip`, through a platform-specific controller such as an IMSIC guest interrupt file.|If H is not implemented or GEILEN is 0.  A platform that cannot raise guest external interrupts declares GEILEN = 0.
@@ -87,7 +83,7 @@ VS-level interrupts need no macros: tests raise them through `hvip`.
 [cols="2, 4, 2", options=header]
 |===
 |Macro|Definition|When it can be omitted
-|RVMODEL_MSIP_ADDRESS|The physical address of the memory-mapped `msip` register.  Defined formally only for Sm1p13 and later.  Preferred over `RVMODEL_SET/CLR_MSW_INT` when `msip` exists.|If machine software interrupts are not tested, or need a platform-specific controller.
+|RVMODEL_MSIP_ADDRESS|The physical address of the memory-mapped `msip` register.  Defined formally only for Sm1p13 and later.  Used in place of the `MSW` interrupt macros (see <<rvmodel-interrupts>>).|If machine software interrupts are not tested, or need a platform-specific controller.
 |RVMODEL_MTIME_ADDRESS|The physical address of the memory-mapped `mtime` register.|Only if machine timer interrupts are not implemented and Sstc, if implemented, has Zicntr to read `time`.
 |RVMODEL_MTIMECMP_ADDRESS|The physical address of the memory-mapped `mtimecmp` register.|If machine timer interrupts are not implemented.
 |RVMODEL_TIMER_INT_SOON_DELAY|The delay, in timer ticks, of a timer interrupt requested "soon", as in `mtimecmp = mtime + delay`.  It must let the test return from the request and reach the instruction under test before the interrupt fires.  Below M-mode the request makes T-SBI calls, so the delay must also cover their round trips.|If timer interrupts, `wfi` and `wrs` are not tested, or the DUT has neither a standard M-mode nor S-mode.
