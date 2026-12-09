@@ -10,13 +10,13 @@ NOTE: The reference T-SEE is being separated from ACT's runtime.  Until that wor
 [[tsee-standard-m]]
 === Standard M-mode
 
-The reference T-SEE assumes a standard M-mode, one that implements the features of Sm1p11 or later.  A DUT says that it has one by defining `STANDARD_SM_SUPPORTED` in its `rvmodel_macros.h`.  A DUT with a custom M-mode, such as a minimal one or one with additional security features, has three choices:
+The reference T-SEE assumes a standard M-mode, one that implements the features of Sm1p11 or later.  A DUT declares that it has one in its configuration (in ACT, `standard_m_mode` in `test_config.yaml`; see <<act-platform-facts>>), and the reference T-SEE is then built with `STANDARD_SM_SUPPORTED` defined.  A DUT with a custom M-mode, such as a minimal one or one with additional security features, has three choices:
 
 * Define `RVMODEL_BOOT_TO_MMODE` to replace the reference M-mode CSR initialization, and keep the rest of the reference T-SEE.
 * Modify the reference T-SEE, as a vendor would modify OpenSBI.
 * Provide its own T-SEE.
 
-A DUT with no M-mode CSRs at all, such as an RV32I microcontroller, leaves `STANDARD_SM_SUPPORTED` undefined.  Such a DUT has no S-mode, so no T-SEE serves it; the reference boot code then touches no CSRs and installs no trap handler.
+A DUT with no M-mode CSRs at all, such as an RV32I microcontroller, declares no standard M-mode.  Such a DUT has no S-mode, so no T-SEE serves it; the reference boot code then touches no CSRs and installs no trap handler.
 
 [[boot-sequence]]
 === Boot
@@ -35,7 +35,7 @@ The reference T-SEE then:
 ** `pmpaddr0` and `pmpcfg0`: read, write and execute access to all memory (TOR if supported, otherwise NAPOT), when PMP is implemented;
 ** `satp` = 0 and `sfence.vma`, when virtual memory is implemented.
 . Turns on `mstatus.FS` and `mstatus.VS` when floating point or vector is implemented, even without a standard M-mode.
-. Installs its M-mode trap handler, when `STANDARD_SM_SUPPORTED` is defined.
+. Installs its M-mode trap handler, when the DUT declares a standard M-mode.
 . Sets `medeleg` = 0xFCB5FF and `mideleg` = 0x3666.
 . Enters the S-mode program at `tsee_smode_entry_point` in S-mode.
 

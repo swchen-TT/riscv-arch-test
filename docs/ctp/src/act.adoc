@@ -15,7 +15,9 @@ A vendor describes a DUT to ACT with a configuration directory, for example `con
 * `sail.json`, the configuration of the Sail reference model, which must match the UDB configuration and the linker script;
 * optionally `run_cmd.txt`, the command that runs a test ELF on the DUT.
 
-The UDB configuration gives `S_SUPPORTED`, `U_SUPPORTED` and `H_SUPPORTED`, which say which privilege modes the DUT has.  Every UDB configuration declares `Sm`, because UDB defines `MXLEN` only with `Sm`, but that does not imply a standard M-mode; `STANDARD_SM_SUPPORTED` in `rvmodel_macros.h` says so (see <<tsee-standard-m>>).  A DUT with no CSRs at all, such as an RV32I microcontroller, declares `Sm` but not `Zicsr`, leaves `STANDARD_SM_SUPPORTED` undefined, and sets `include_priv_tests: False` in `test_config.yaml`, so that the privileged tests that `Sm` would select are skipped.  `config/cores/picorv32/picorv32-rv32imc` is an example.
+The UDB configuration gives `S_SUPPORTED`, `U_SUPPORTED` and `H_SUPPORTED`, which say which privilege modes the DUT has.  Every UDB configuration declares `Sm`, because UDB defines `MXLEN` only with `Sm`, but that does not imply a standard M-mode; `standard_m_mode` in `test_config.yaml` says so (below).  A DUT with no CSRs at all, such as an RV32I microcontroller, declares `Sm` but not `Zicsr`, and sets `standard_m_mode: false` and `include_priv_tests: False` in `test_config.yaml`, so that the privileged tests that `Sm` would select are skipped.  `config/cores/picorv32/picorv32-rv32imc` is an example.
+
+`standard_m_mode: true` in `test_config.yaml` declares that the DUT implements a standard M-mode, one with the features of Sm1p11 or later.  ACT passes it to the build as `-DSTANDARD_SM_SUPPORTED`.  It tells ACT whether its M-mode runtime and the reference T-SEE can run on the DUT (see <<tsee-standard-m>>).  It is a fact about the DUT, not about its T-SEE: an S-mode program must not depend on it.  UDB has no parameter for it yet; if one is added, it can replace this field.
 
 For the Sscofpmf tests, `sail.json` maps the event `EV_FENCE` to the selector in `RVMODEL_MHPMEVENT_VAL`, because ACT's reference build runs a `fence` in place of `RVMODEL_MHPMEVENT_CODE`.
 
@@ -33,7 +35,7 @@ tsee:
 
 Each `base` and `size` is a multiple of 4 KiB.  `reserved` is empty for a T-SEE that occupies none of the test's memory.  ACT passes the range that the reference T-SEE occupies to the linker as `TSEE_BASE` and `TSEE_SIZE` (`--defsym`).
 
-NOTE: The facts are in `test_config.yaml`, not in the linker script, because they describe the platform and its T-SEE, not ACT's section layout.  Another test framework builds its own image and reads them without parsing a linker script.  The current ACT prototype reads a single `base` and `size` instead of `reserved`, supports only the linked form, and does not read `emulates`.
+NOTE: The facts are in `test_config.yaml`, not in the linker script, because they describe the platform and its T-SEE, not ACT's section layout.  Another test framework builds its own image and reads them without parsing a linker script.  The current ACT prototype reads a single `base` and `size` instead of `reserved`, supports only the linked form, and does not read `emulates`.  It also still takes `STANDARD_SM_SUPPORTED` from `rvmodel_macros.h` instead of `standard_m_mode`.
 
 [[linker-script]]
 === Linker Script
@@ -55,7 +57,7 @@ Some systems need a non-default address and size for main memory to meet these l
 
 Each test boots to the mode it needs.  Tests for M-mode or S-mode features define `BOOT_TO_MMODE` or `BOOT_TO_SMODE`.  Tests for U-mode features define neither and require U-mode.  Unprivileged tests also define neither, and run in U-mode if the DUT has it and in M-mode otherwise.  Hypervisor tests boot to HS-mode and enter VS-mode and VU-mode themselves.
 
-A test that boots to M-mode runs on ACT's own M-mode runtime, not on a T-SEE.  On a DUT with `STANDARD_SM_SUPPORTED`, ACT installs a trap handler even for unprivileged tests, to report unexpected traps clearly.
+A test that boots to M-mode runs on ACT's own M-mode runtime, not on a T-SEE.  On a DUT with a standard M-mode, ACT installs a trap handler even for unprivileged tests, to report unexpected traps clearly.
 
 Tests that boot to M-mode, usually suites whose names end in `Sm`, test M-mode features and are not part of RVA23 certification.  Every test that RVA23 certification requires boots below M-mode, needs S-mode, and reaches M-mode state only through the T-SBI.
 

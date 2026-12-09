@@ -27,8 +27,6 @@ These macros run in M-mode.  The reference T-SEE uses them (see <<tsee-reference
 
 The T-SEE may run these macros inside its trap handler, so they must not make T-SBI calls.  On a DUT without a standard M-mode and without S-mode, such as an RV32I microcontroller, there is no trap handler, and `RVMODEL_HALT_*` and `RVMODEL_IO_WRITE_STR` run in the mode of the test.
 
-`rvmodel_macros.h` also defines `STANDARD_SM_SUPPORTED` when the DUT implements a standard M-mode.  It is a flag, not a macro that runs code.  The reference T-SEE and ACT's M-mode runtime use it (see <<tsee-standard-m>>).
-
 [[t-rvmodel-tsee]]
 .Macros for M-mode Software
 [options=header]
@@ -36,7 +34,7 @@ The T-SEE may run these macros inside its trap handler, so they must not make T-
 |===
 |Macro|Definition|When it can be omitted
 |RVMODEL_BOOT|DUT-specific boot code, such as turning on a phase-locked loop or a DRAM controller, or initializing custom state.  It must preserve `ra`; it may clobber any other register.  When it ends, the hart is in M-mode, with each lower mode's XLEN and endianness equal to M-mode's.|If no boot code is needed, or a separate bootloader does the work before it loads the test image.
-|RVMODEL_BOOT_TO_MMODE|Replaces the reference T-SEE's M-mode CSR initialization, for a DUT with a custom M-mode.  It leaves interrupts disabled and the CSRs in the state that <<t-tsee-handoff-csrs>> requires.  When `STANDARD_SM_SUPPORTED` is defined, the reference T-SEE still installs its trap handler after it.|For a standard M-mode, and for a DUT with no M-mode CSRs.
+|RVMODEL_BOOT_TO_MMODE|Replaces the reference T-SEE's M-mode CSR initialization, for a DUT with a custom M-mode.  It leaves interrupts disabled and the CSRs in the state that <<t-tsee-handoff-csrs>> requires.  When the DUT declares a standard M-mode, the reference T-SEE still installs its trap handler after it.|For a standard M-mode, and for a DUT with no M-mode CSRs.
 |RVMODEL_IO_INIT(_R1, _R2, _R3)|Initializes the console, for example a UART's baud rate and flow control.  `_R1` to `_R3` are temporary registers.|If the console needs no initialization.
 |RVMODEL_IO_WRITE_STR(_R1, _R2, _R3, _STR_PTR)|Writes the NUL-terminated ASCII string at the address in `_STR_PTR` to the console.  `_R1` to `_R3` are temporary registers.|Only if the console is unavailable and the DUT reports results another way, such as through the testbench or LEDs that RVMODEL_HALT controls.  Certification requires a console.
 |RVMODEL_HALT_PASS|Ends the test with a pass indication.  In simulation, it should end the simulation.|Never.
