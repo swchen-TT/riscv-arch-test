@@ -216,7 +216,7 @@ Before it jumps to the target, the T-SEE saves the address after the `ecall`, an
 [[tsbi-enter-m-run]]
 ==== Running in M-mode
 
-From then until it leaves, the code owns M-mode.  It may change any M-mode state, including the excluded CSRs, PMP and delegation, and it may install its own trap handler.  It must not write the memory that the T-SEE occupies.  It must not make a change that the T-SEE cannot undo, such as locking a PMP entry or setting `mseccfg.MML` or `mseccfg.MMWP`, which only a reset clears.
+From then until it leaves, the code owns M-mode.  It may change any M-mode state, including the excluded CSRs, PMP and delegation, and it may install its own trap handler.  If the code leaves M-mode, it must not have written the memory that the T-SEE occupies, or made a change that the T-SEE cannot undo, such as locking a PMP entry or setting `mseccfg.MML` or `mseccfg.MMWP`, which only a reset clears.  Code that ends the test from M-mode, such as with the DUT's `RVMODEL_HALT_*` macros, is not restricted.
 
 The T-SEE is not involved while the code runs.  T-SBI calls are not available, because an `ecall` from M-mode is not a call.  A trap taken before the code installs its own trap handler reaches the T-SEE and ends the test (see <<tsee-traps>>).
 
