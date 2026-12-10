@@ -69,7 +69,7 @@ A call is an `ecall` from S-mode, or from HS-mode when H is implemented, with th
 
 `medeleg` delegates `ecall` from U-mode, VS-mode and VU-mode, so a call made in those modes traps to the S-mode program.  The S-mode program must serve it or forward it to the T-SEE unchanged with its own `ecall`.  So every call has the same effect from every mode.
 
-Apart from the optional TSBI_ENTER_M (see <<tsbi-enter-m>>), the T-SBI has no call that changes privilege mode.  The S-mode program switches among the modes below M-mode itself: it enters a lower mode with `sret`, and gets control back through a trap that it receives.
+Apart from the optional TSBI_EXIT_TSEE (see <<tsbi-exit-tsee>>), the T-SBI has no call that changes privilege mode.  The S-mode program switches among the modes below M-mode itself: it enters a lower mode with `sret`, and gets control back through a trap that it receives.
 
 [[tsbi-codes]]
 ==== Operation Codes
@@ -78,7 +78,7 @@ An operation code is a 32-bit value; on RV64, `a0` holds it zero-extended.  The 
 
 * *0* is never a call.  It is unsupported, so that an uninitialized `a0` ends the test.
 * *Instruction calls*: codes whose bits 1:0 are 11.  The code is a 32-bit instruction encoding, and the call's effect is that instruction executed in M-mode, with the registers that <<t-tsbi>> names.  A T-SEE may serve such a call by executing a copy of the instruction.  The CSR and memory calls are instruction calls.  Other instruction encodings are reserved for future T-SBI calls.
-* *Other T-SBI calls*: multiples of 4 from 0x00000004 to 0x0000007C.  TSBI_ECALL_TEST, TSBI_HALT, TSBI_PUTCHAR and TSBI_ENTER_M use this range.  The other codes in it are reserved for future T-SBI calls.
+* *Other T-SBI calls*: multiples of 4 from 0x00000004 to 0x0000007C.  TSBI_ECALL_TEST, TSBI_HALT, TSBI_PUTCHAR and TSBI_EXIT_TSEE use this range.  The other codes in it are reserved for future T-SBI calls.
 * *S-mode program calls*: multiples of 4 from 0x00000080 to 0x000000FC.  These are the S-mode program's own calls, such as a test framework's mode switches.  The T-SBI will not define them, and a T-SEE must serve none of them.
 * *Vendor calls*: multiples of 4 from 0x00001000 to 0x00001FFC.  A T-SEE may serve its own calls in this range.  The T-SBI will not define them.  A certification test must not depend on a vendor call.
 * *ACT's existing calls*: 0x00000001 to 0x00000005, and 0x12000073 (see <<act-calls>>).  A T-SEE must serve none of them.
@@ -107,7 +107,7 @@ NOTE: An instruction call's code is the instruction that the T-SEE executes on t
 |TSBI_ECALL_TEST|0x00000004|Returns past the `ecall` with the address of the `ecall` in `a0`.  Writes no memory.  It tests an `ecall` to the execution environment; a caller that checks it records `a0` itself.
 |TSBI_HALT|0x00000008|Ends the test.  `a1` = 0 reports a pass; any other value reports a failure.  Does not return.
 |TSBI_PUTCHAR|0x0000000C|Writes the character in bits 7:0 of `a1` to the platform's console.
-|TSBI_ENTER_M|0x00000010|Optional.  Runs the code at physical address `a1` in M-mode, and returns when that code jumps to the leave address that it receives in `a0`.  See <<tsbi-enter-m>>.
+|TSBI_EXIT_TSEE|0x00000010|Optional.  Hands M-mode to the code at physical address `a1`, with the address of the T-SEE's re-entry point in `a0`.  If the code re-enters the T-SEE, the call resumes after the `ecall`.  See <<tsbi-exit-tsee>>.
 |===
 
 <csr> is a 12-bit CSR number in bits 31:20 of the operation code.  The memory calls must use the physical address without translation, as M-mode with `mstatus.MPRV` = 0 would.  They are meant for memory-mapped devices such as `mtime`.
@@ -195,40 +195,65 @@ So a test cannot make a call to find out whether the T-SEE serves it.  A test fr
 
 An S-mode program that receives a call it does not serve must forward it to the T-SEE unchanged, so that an unsupported call has the same result from every mode.  The T-SEE must never pass a call back to the S-mode program.
 
-[[tsbi-enter-m]]
-=== Optional: Entering M-mode
+[[tsbi-exit-tsee]]
+=== Optional: Exiting the T-SEE
 
 NOTE: This section is a draft under evaluation.
 
-A T-SEE may serve TSBI_ENTER_M, which lets the S-mode program run its own code in M-mode, such as a test framework's M-mode runtime and its tests.  A T-SEE may serve it only on a hart with a standard M-mode.  A test framework learns whether a T-SEE serves it by means outside this specification; if the T-SEE does not, the call is unsupported.  A certification test for a profile that does not require M-mode must not depend on it.
+A T-SEE may serve TSBI_EXIT_TSEE, which hands M-mode to the caller's own code, such as a test framework's M-mode runtime and its tests.  The T-SEE steps aside, and the code runs in M-mode until it re-enters the T-SEE or ends the test by its own means.  A T-SEE may serve the call only on a hart with a standard M-mode.  A test framework learns whether a T-SEE serves it by means outside this specification; if the T-SEE does not, the call is unsupported.  A certification test for a profile that does not require M-mode must not depend on it.
 
-[[tsbi-enter-m-entry]]
-==== Entry
+This section uses these terms:
 
-`a1` holds the physical address of the M-mode code, the _target_.  The call may be made from any mode below M-mode, with any address translation.  The T-SEE jumps to the target in M-mode, with this state:
+* _Exiting the T-SEE_ is making the TSBI_EXIT_TSEE call.
+* The _re-entry point_ is a T-SEE routine, whose address the T-SEE hands to the code when it exits.
+* _Re-entering the T-SEE_ is jumping to the re-entry point, in M-mode.  It is the only way back into the T-SEE after an exit.  Code that reaches a lower mode by any other means, such as its own `mret`, has not re-entered the T-SEE, and the T-SEE's behavior is then unspecified.
 
-* `a0` holds the _leave address_ (below).  All other integer registers are preserved.
+[[tsbi-exit]]
+==== Exit
+
+`a1` holds the physical address of the M-mode code, the _target_.  The call may be made from any mode below M-mode, with any address translation.  The T-SEE saves the address after the `ecall` and the state that <<t-tsbi-exit-state>> lists as restored, and then jumps to the target in M-mode, with this state:
+
+* `a0` holds the address of the re-entry point.  All other integer registers are preserved.
 * `mstatus.MIE` and `mstatus.MPRV` are 0.
-* Other M-mode CSRs hold the values that the S-mode program can observe through CSR calls.  The excluded CSRs (see <<t-tsbi-excluded-csrs>>) and the reserved fields (see <<t-tsbi-reserved-fields>>) are unspecified.
+* Other M-mode state holds the values that the S-mode program can observe through CSR calls.  The state that <<t-tsbi-exit-state>> lists as restored is unspecified.
 
-Before it jumps to the target, the T-SEE saves the address after the `ecall`, and the M-mode state that it needs in order to resume serving calls.
-
-[[tsbi-enter-m-run]]
+[[tsbi-exit-run]]
 ==== Running in M-mode
 
-From then until it leaves, the code owns M-mode.  It may change any M-mode state, including the excluded CSRs, PMP and delegation, and it may install its own trap handler.  If the code leaves M-mode, it must not have written the memory that the T-SEE occupies, or made a change that the T-SEE cannot undo, such as locking a PMP entry or setting `mseccfg.MML` or `mseccfg.MMWP`, which only a reset clears.  Code that ends the test from M-mode, such as with the DUT's `RVMODEL_HALT_*` macros, is not restricted.
+After an exit, the code owns M-mode.  It may change any M-mode state, including the state that the T-SEE restores, and it may install its own trap handler.  The T-SEE is not involved while the code runs.  T-SBI calls are not available, because an `ecall` from M-mode is not a call.  A trap taken before the code installs its own trap handler reaches the T-SEE and ends the test (see <<tsee-traps>>).
 
-The T-SEE is not involved while the code runs.  T-SBI calls are not available, because an `ecall` from M-mode is not a call.  A trap taken before the code installs its own trap handler reaches the T-SEE and ends the test (see <<tsee-traps>>).
+Code that re-enters the T-SEE must not, before it re-enters:
 
-[[tsbi-enter-m-leave]]
-==== Leaving
+* write the memory that the T-SEE occupies;
+* make a change that the T-SEE cannot undo, such as locking a PMP entry or setting `mseccfg.MML` or `mseccfg.MMWP`, which only a reset clears.
 
-The code leaves M-mode by jumping to the leave address, in M-mode.  The T-SEE then:
+Code that never re-enters the T-SEE has no such restriction.  It must end the test by its own means, such as with the DUT's `RVMODEL_HALT_*` macros (see <<rvmodel-m>>).
 
-* restores the excluded CSRs, the reserved fields, and any other M-mode state that it saved on entry, to their values at entry;
-* restores the bits of `mie` for the interrupts that `mideleg` does not delegate, such as MSIE, MTIE and MEIE, to their values at entry, so that no M-level interrupt reaches it;
-* returns from the call: execution resumes after the `ecall`, in the mode that made it.  The integer registers hold the values that the code left, except `a0`, which is unspecified.
+[[tsbi-reentry]]
+==== Re-entry
 
-A call that the S-mode program forwarded returns after the S-mode program's own `ecall`, and the S-mode program then returns to the original caller as it does for any forwarded call.
+The code re-enters the T-SEE by jumping to the re-entry point, in M-mode.  The T-SEE then:
 
-Other M-mode state, such as the rest of `mie` and the other required CSRs in <<t-tsbi-required-csrs>>, keeps the values that the code left.  The requirements of this chapter apply again once the call returns.  If the code returns to a lower mode by any other means, the T-SEE's behavior is unspecified.
+* restores the state that <<t-tsbi-exit-state>> lists as restored, to its values at exit;
+* resumes the caller after the exit `ecall`, in the mode that made the call, with the state that <<t-tsbi-exit-state>> gives.
+
+A call that the S-mode program forwarded resumes after the S-mode program's own `ecall`, and the S-mode program then resumes the original caller as it does for any forwarded call.  The requirements of this chapter apply again from then on.
+
+[[t-tsbi-exit-state]]
+.State After Re-entry
+[options=header]
+[cols="3, 1, 3", options=header]
+|===
+|State|After re-entry|Why
+|`mtvec`, `mscratch`; with Smrnmi, `mnscratch`, `mnepc`, `mncause` and `mnstatus`|Restored|The T-SEE's trap and NMI handling.
+|`medeleg`, `mideleg`|Restored|Delegation is fixed (see <<tsee-handoff>>).
+|`pmpcfg0` to `pmpcfg15`, `pmpaddr0` to `pmpaddr63`|Restored|The memory guarantees of <<tsee-region>>.
+|The reserved fields of `mstatus` and `mseccfg` (see <<t-tsbi-reserved-fields>>)|Restored|The T-SEE's trap and execution state.
+|The bits of `mie` for the interrupts that the restored `mideleg` does not delegate, such as MSIE, MTIE and MEIE|Restored|No M-level interrupt may reach the T-SEE.
+|`mepc`, `mcause`, `mtval`, `mtval2`, `mtinst`; integer register `a0`|Unspecified|The T-SEE uses them to resume the caller.
+|All other architectural state, such as the other integer registers, the floating-point and vector registers, the other fields of `mstatus`, the rest of `mie`, `menvcfg`, `mstateen0` to `mstateen3`, `mcounteren`, the counters, the triggers, all S-mode, HS-mode and VS-mode state, and the state of devices such as `mtimecmp`|Carried over|The code may configure M-mode for the S-mode program.
+|===
+
+A T-SEE may also save and restore implementation-specific state, such as custom CSRs or its own memory.  It must not change any other architectural state on re-entry, so that state carried over keeps the values that the code left.  For example, code can set `menvcfg` or `mcounteren` in M-mode and re-enter the T-SEE, and the S-mode program then runs with that setup.
+
+NOTE: Open question: PMP.  Restoring PMP keeps the memory guarantees of <<tsee-region>>, but it stops a test from configuring PMP in M-mode and then checking it from S-mode.  The alternative is to carry PMP over, and make the test responsible for the memory guarantees once it changes PMP.
