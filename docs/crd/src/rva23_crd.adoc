@@ -107,7 +107,7 @@ The Test Supervisor Binary Interface (T-SBI) is a set of calls that let tests ru
 When the T-SEE receives a trap to M-mode, it invokes the appropriate handler.
 When it is necessary to execute M-mode instructions or access an M-mode
 CSR in order to properly set up the environment for lower privilege tests, a
-T-SBI-defined call is made by placing commands in registers and performing an `ecall`, as specified in the Abstraction Layer section of the CTP.
+T-SBI-defined call is made by placing commands in registers and performing an `ecall`, as specified in the T-SBI chapter of the CTP.
 
 === M-Mode Trap Handler Requirements
 
@@ -119,17 +119,17 @@ and do not test M-mode interrupts (MEI/MTI/MSI).  Special cases are:
 * Any trap cause that should be handled invisibly by the firmware must not be delegated.
 * Hardware might not support delegating certain traps to S-mode.
 
-The M-mode trap handler requirements to support invisible traps and undelegable traps are defined in the Abstraction Layer section of the CTP.
+The T-SBI chapter of the CTP defines how a T-SEE handles traps that reach M-mode, including undelegable traps.  The Reference T-SEE chapter describes how the reference T-SEE supports invisible traps.
 
 === T-SBI Control of M-mode CSRs
 
-The T-SBI specifies calls to the T-SEE that enable the test program
-to achieve the same effect as accessing any M-mode CSR — as
+The T-SBI lets a test program achieve the same effect as accessing any M-mode CSR — as
 defined in Sm1p13 — that can affect the behavior
 of lower-privilege modes or provide essential information, even if the DUT does not implement that CSR.
+The CTP's T-SBI chapter defines which M-mode CSRs every T-SEE must serve.
+The tables below record what the RVA23 certification tests use.
 
-These CSRs and memory-mapped I/O registers that need to be accessible by the T-SEE
-are:
+The RVA23 tests access these CSRs and memory-mapped I/O registers through the T-SEE:
 
 [options=header]
 [cols="1,5"]
@@ -153,17 +153,11 @@ otherwise they are read-only zero.  PMM, MLPE, RLB, MMWP, MML are out of scope
 | `mstateen0` | SE0, ENVCFG, CONTEXT may be controllable to allow testing of the
 behavior of lower privilege modes when certain features are disabled. Other
 fields are out of scope because they do not relate to RVA23 features.
-| `medeleg` | Each exception cause other than `ecall` from S-mode is delegated to S-mode if the corresponding bit can be written to 1. Otherwise, the trap handler relays these to S-mode.
-However, the developer may
-supply an invisible M-mode trap handler where needed by the implementation,
-such as to emulate an unsupported function.  In such a case, the affected traps would
-not be delegated, and the M-mode handler would provide the needed support.
-| `mideleg` | SEI, STI, SSI, and LCOFI are delegated to S-mode if the corresponding bit can be written to 1.  Otherwise, the trap handler relays these to S-mode. VSEI, VSTI, VSSI, and (if implemented) SGEI are read-only 1 because the H-extension is a mandatory part of the profile.
 | `mhartid` | Must be readable to influence the behavior of multicore tests.
 | `mtime` | Must be readable to find the current time to set timer interrupts.
 |===
 
-The T-SEE does not need to access the equivalent of the following M-mode CSRs/fields:
+The RVA23 tests do not access the equivalent of the following M-mode CSRs/fields through the T-SEE:
 
 [options=header]
 [cols="1,5"]
@@ -177,6 +171,12 @@ dynamically changed. XS, SDT, MBE, SBE, UBE, and SXL
 are out of scope for RVA23.  TSR and TVM are problematic when trapping to supervisor
 mode for RVA23 because they enter a trap loop on their own `sret` at the end of the handler.
 | `mie` | SEIE, STIE, SSIE, LCOFIE, and SGEIE are controlled from `sie` or `hie`.
+| `medeleg` | Delegation is fixed for the whole test and is not changed through the T-SBI. Each exception cause other than `ecall` from S-mode is delegated to S-mode if the corresponding bit can be written to 1. Otherwise, the trap handler relays these to S-mode.
+However, the developer may
+supply an invisible M-mode trap handler where needed by the implementation,
+such as to emulate an unsupported function.  In such a case, the affected traps would
+not be delegated, and the M-mode handler would provide the needed support.
+| `mideleg` | Delegation is fixed for the whole test and is not changed through the T-SBI. SEI, STI, SSI, and LCOFI are delegated to S-mode if the corresponding bit can be written to 1.  Otherwise, the trap handler relays these to S-mode. VSEI, VSTI, VSSI, and (if implemented) SGEI are read-only 1 because the H-extension is a mandatory part of the profile.
 | `misa` | Not tested because required RVA23 features are not turned off during testing.
 | `mvendorid` | Does not affect the behavior of lower privilege modes.
 | `marchid` | Does not affect the behavior of lower privilege modes.

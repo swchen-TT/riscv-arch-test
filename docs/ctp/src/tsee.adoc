@@ -1,0 +1,89 @@
+[[tsee-reference]]
+== Reference T-SEE
+
+The reference T-SEE is the T-SEE that comes with the certification tests.  It meets <<tsbi>> on a DUT with a standard M-mode.  This chapter describes how it does so.  Nothing here is a requirement on other T-SEEs: a DUT may adapt the reference T-SEE, or replace it with its own firmware, as long as the replacement meets <<tsbi>>.
+
+The reference T-SEE is M-mode code in `tests/env/rvtest_setup.h` and `tests/env/rvtest_trap_handler.h`.
+
+NOTE: The reference T-SEE is being separated from ACT's runtime.  Until that work is complete, parts of it are built into each test, and it records some traps for ACT.
+
+[[tsee-standard-m]]
+=== Standard M-mode
+
+The reference T-SEE assumes a standard M-mode, one that implements the features of Sm1p11 or later.  A DUT declares that it has one in its configuration (in ACT, `standard_m_mode` in `test_config.yaml`; see <<act-platform-facts>>), and the reference T-SEE is then built with `STANDARD_SM_SUPPORTED` defined.  A DUT with a custom M-mode, such as a minimal one or one with additional security features, has three choices:
+
+* Define `RVMODEL_BOOT_TO_MMODE` to replace the reference M-mode CSR initialization, and keep the rest of the reference T-SEE.
+* Modify the reference T-SEE, as a vendor would modify OpenSBI.
+* Provide its own T-SEE.
+
+A DUT with no M-mode CSRs at all, such as an RV32I microcontroller, declares no standard M-mode.  Such a DUT has no S-mode, so no T-SEE serves it; the reference boot code then touches no CSRs and installs no trap handler.
+
+[[boot-sequence]]
+=== Boot
+
+The DUT's loader, or the reset vector, starts the reference T-SEE at `tsee_entry_point`, which is the entry of the linked image.  A separate bootloader may initialize the system and load the image first.
+
+The reference T-SEE then:
+
+. Runs `RVMODEL_BOOT`, for DUT-specific boot code such as turning on a PLL or a memory controller.
+. Runs `RVMODEL_IO_INIT`, for console initialization such as setting a UART's baud rate.
+. Initializes the M-mode CSRs, or runs `RVMODEL_BOOT_TO_MMODE` in its place:
+** `mie` and `mip` = 0;
+** `medeleg` and `mideleg` = 0 until the delegation step below;
+** `mstatus`: SXL and UXL = MXL, SBE and UBE = MBE, other features off;
+** `menvcfg`, `mstateen0`, `mcountinhibit`, `mhpmevent3` to `mhpmevent31`, `mseccfg` and `mnstatus` as <<t-tsee-handoff-csrs>> requires, when implemented;
+** `pmpaddr0` and `pmpcfg0`: read, write and execute access to all memory (TOR if supported, otherwise NAPOT), when PMP is implemented;
+** `satp` = 0 and `sfence.vma`, when virtual memory is implemented.
+. Turns on `mstatus.FS` and `mstatus.VS` when floating point or vector is implemented, even without a standard M-mode.
+. Installs its M-mode trap handler, when the DUT declares a standard M-mode.
+. Sets `medeleg` = 0xFCB5FF and `mideleg` = 0x3666.
+. Enters the S-mode program at `tsee_smode_entry_point` in S-mode.
+
+[[tsee-reference-memory]]
+=== Memory and Packaging
+
+The reference T-SEE is linked with the S-mode program into one image, whose entry is the T-SEE's, and it finds `tsee_smode_entry_point` by its symbol.  Its code and data occupy one range of main memory.  In ACT's build, the DUT configuration states that range (see <<act-platform-facts>>), and the linker script places the T-SEE inside it and the S-mode program outside it.
+
+The DUT-specific data in `RVMODEL_DATA_SECTION`, such as `tohost`, belongs to the T-SEE and lies in its range.
+
+[[tsee-reference-calls]]
+=== Serving Calls
+
+The M-mode trap handler serves a call as follows:
+
+* A code whose bits 1:0 are 00 is matched against TSBI_ECALL_TEST, TSBI_HALT and TSBI_PUTCHAR.
+* A code whose bits 1:0 are 11 is an instruction encoding.  The handler looks it up in a table of approved instructions, and executes the table's copy of the instruction, so it needs no self-modifying code.  The CSR part of the table is sorted by CSR number and searched with a binary search.
+* Before a CSR write to `mstatus` or `mseccfg`, the handler masks `a1` so that the reserved fields keep their values, and it restores `a1` afterwards.
+* TSBI_PUTCHAR copies the character, with a terminating NUL, into a buffer in the T-SEE's memory, and runs `RVMODEL_IO_WRITE_STR` on the buffer.
+* TSBI_HALT runs `RVMODEL_HALT_PASS` or `RVMODEL_HALT_FAIL`.
+* Any other code ends the test: the handler prints the operation code with `RVMODEL_IO_WRITE_STR` and runs `RVMODEL_HALT_FAIL`.
+
+[[m-mode-dance]]
+=== Forwarding Traps
+
+`medeleg` and `mideleg` may have read-only 0 bits, and invisible-trap emulation (below) keeps illegal-instruction exceptions in M-mode.  So a trap in the delegation set can reach the reference T-SEE's M-mode handler.  The handler forwards it to the S-mode program in software:
+
+. It copies `mepc`, `mcause` and `mtval` to `sepc`, `scause` and `stval`.
+. It sets `sstatus.SPP` from the mode the trap came from, `sstatus.SPIE` from `sstatus.SIE`, and clears `sstatus.SIE`.
+. For a trap from VS-mode or VU-mode, it also sets `htval`, `htinst` and the relevant `hstatus` bits.  If `hedeleg` delegates the trap further, it enters the VS-mode handler instead, through `vsepc`, `vscause`, `vstval`, `vsstatus` and `vstvec`.
+. It returns to the S-mode handler at the base of `stvec`.
+
+Any other trap prints `mcause`, `mepc` and `mtval` and ends the test with `RVMODEL_HALT_FAIL`.  A trap taken while printing ends the test at once.
+
+[[invisible-traps]]
+=== Invisible Trap Emulation
+
+The reference T-SEE emulates instructions with invisible traps.  When invisible traps are enabled, every illegal-instruction exception goes to M-mode first, for possible emulation, and the handler forwards it to the S-mode program if it is not emulated.  Invisible traps are enabled when `RVMODEL_INVISIBLE_TRAP_HANDLER` is defined, or when the DUT does not implement the `time` CSR.  In the second case, the reference T-SEE emulates `time` and `timeh` from `mtime`: it adds `htimedelta` in VS-mode and VU-mode and applies the `mcounteren`, `hcounteren` and `scounteren` checks.  In ACT, the DUT configuration lists the emulated instructions (see <<act-platform-facts>>).
+
+`RVMODEL_INVISIBLE_TRAP_HANDLER` has the interface in <<rvmodel-invisible-trap>>.  `RVTEST_INVISIBLE_TIME_HANDLER` in `tests/env/rvtest_invisible_trap_handler.h` uses the same interface and is a larger example.
+
+[[tsee-reference-macros]]
+=== DUT-Specific Macros It Uses
+
+The reference T-SEE makes use of these DUT-specific macros (see <<rvmodel-m>>):
+
+* `RVMODEL_BOOT`, `RVMODEL_IO_INIT` and `RVMODEL_BOOT_TO_MMODE` during boot;
+* `RVMODEL_HALT_PASS`, `RVMODEL_HALT_FAIL` and `RVMODEL_IO_WRITE_STR` for TSBI_HALT, TSBI_PUTCHAR and failure reports;
+* `RVMODEL_INVISIBLE_TRAP_HANDLER` for invisible traps;
+* `RVMODEL_DATA_SECTION` for the data those macros use;
+* `RVMODEL_MTIME_ADDRESS` when it emulates `time`.

@@ -32,7 +32,17 @@ include::strategy.adoc[]
 
 include::req.adoc[]
 
-include::abstraction.adoc[]
+include::overview.adoc[]
+
+include::tsbi.adoc[]
+
+include::tsee.adoc[]
+
+include::rvmodel.adoc[]
+
+include::act.adoc[]
+
+include::tsbi_design.adoc[]
 
 include::coverage.adoc[]
 

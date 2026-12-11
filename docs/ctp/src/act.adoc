@@ -1,0 +1,153 @@
+[[act-runtime]]
+== ACT Runtime and Configuration
+
+This chapter describes how ACT, the certification test framework, builds and runs its tests on top of the T-SBI and the DUT-specific macros.  It records current practice and suggestions.  The decisions belong to the ACT maintainers and the certification committee, and they may change without changing <<tsbi>>.  Names in this chapter use the `RVTEST_` prefix, which marks ACT internals (see <<naming>>).
+
+[[act-platform-facts]]
+=== DUT Configuration
+
+A vendor describes a DUT to ACT with a configuration directory, for example `config/<core>/<version>/`.  It holds:
+
+* `test_config.yaml`: the names of the other files, the compiler and the reference model, and the facts about the DUT's T-SEE (below);
+* the DUT's UDB configuration, which states its extensions and parameters;
+* `rvmodel_macros.h`, the DUT-specific macros (see <<rvmodel-macros>>);
+* `link.ld`, the linker script (see <<linker-script>>);
+* `sail.json`, the configuration of the Sail reference model, which must match the UDB configuration and the linker script;
+* optionally `run_cmd.txt`, the command that runs a test ELF on the DUT.
+
+The UDB configuration gives `S_SUPPORTED`, `U_SUPPORTED` and `H_SUPPORTED`, which say which privilege modes the DUT has.  Every UDB configuration declares `Sm`, because UDB defines `MXLEN` only with `Sm`, but that does not imply a standard M-mode; `standard_m_mode` in `test_config.yaml` says so (below).  A DUT with no CSRs at all, such as an RV32I microcontroller, declares `Sm` but not `Zicsr`, and sets `standard_m_mode: false` and `include_priv_tests: False` in `test_config.yaml`, so that the privileged tests that `Sm` would select are skipped.  `config/cores/picorv32/picorv32-rv32imc` is an example.
+
+`standard_m_mode: true` in `test_config.yaml` declares that the DUT implements a standard M-mode, one with the features of Sm1p11 or later.  ACT passes it to the build as `-DSTANDARD_SM_SUPPORTED`.  It tells ACT whether its M-mode runtime and the reference T-SEE can run on the DUT (see <<tsee-standard-m>>).  It is a fact about the DUT, not about its T-SEE: an S-mode program must not depend on it.  UDB has no parameter for it yet; if one is added, it can replace this field.
+
+For the Sscofpmf tests, `sail.json` maps the event `EV_FENCE` to the selector in `RVMODEL_MHPMEVENT_VAL`, because ACT's reference build runs a `fence` in place of `RVMODEL_MHPMEVENT_CODE`.
+
+<<tsbi>> leaves some details of a T-SEE to each test framework: the memory it occupies, how it is packaged with the tests, which optional M-mode CSRs it serves, and which instructions it emulates.  ACT takes them from a `tsee` section of `test_config.yaml`.  A suggested form:
+
+[source,yaml]
+----
+tsee:
+  reserved:                  # memory that the T-SEE occupies
+    - {base: 0x80000000, size: 0x10000}
+  entry: linked              # or separate
+  csrs: [mcycle]             # optional M-mode CSRs that the T-SEE serves
+  emulates: [time]           # instructions that the T-SEE emulates
+----
+
+Each `base` and `size` is a multiple of 4 KiB, so that the tests' page tables can leave the range out.  `reserved` is empty for a T-SEE that occupies none of the test's memory, such as external firmware or a hypervisor.
+
+`entry` says how the T-SEE and the tests are packaged.  With `linked`, they are linked into one image whose entry is the T-SEE's, and the T-SEE finds `tsee_smode_entry_point` by its symbol.  With `separate`, the tests are their own ELF image whose entry is `tsee_smode_entry_point`, and the T-SEE loads them, or is told where they are, by a means that it documents.  ACT passes the range that the reference T-SEE occupies to the linker as `TSEE_BASE` and `TSEE_SIZE` (`--defsym`).
+
+NOTE: These details are in `test_config.yaml`, not in the linker script, because they describe the platform and its T-SEE, not ACT's section layout.  The current ACT prototype reads a single `base` and `size` instead of `reserved`, supports only the linked form, and does not read `emulates`.  It also still takes `STANDARD_SM_SUPPORTED` from `rvmodel_macros.h` instead of `standard_m_mode`.
+
+[[linker-script]]
+=== Linker Script
+
+Each DUT needs a `link.ld` in its configuration directory, tailored to its memory map.  Start from a current sample, such as https://github.com/riscv/riscv-arch-test/blob/act4/config/spike/spike-rv64-max/link.ld[spike-rv64-max/link.ld].  Set `RAM_ORIGIN` and `RAM_LENGTH` to describe the available RAM, `TEST_BASE` to the test entry address, and `NUM_HARTS` to the hart count.  Keep the RAM region consistent with `memory.regions` in `sail.json`.  For a simple DUT, `TEST_BASE` is its reset address; a separate bootloader can instead load the ELF and jump to `tsee_entry_point`.
+
+The script declares `ENTRY(tsee_entry_point)`.  `rvtest_entry_point` names the same address, so older linker scripts that use it as the `ENTRY` still work.  The script places the reference T-SEE in the range from `TSEE_BASE` to `TSEE_BASE + TSEE_SIZE` and asserts that it fits.  It may give both values defaults with `PROVIDE`, so that it also links a configuration without a range.  It places `.text.init`, `.text.rvtest`, `.rodata`, `.data`, `.bss`, the stack region and `.text.rvmodel` outside that range.  C startup requires the symbols `__bss_start`, `__bss_end`, `__stack_top`, `__stack_size` and `__num_harts`.  The sample scripts reserve `__stack_size * __num_harts` bytes, with `STACK_SIZE = 0x20000` bytes per hart by default, and use `PROVIDE(__stack_size = STACK_SIZE)` so that the framework can reduce it to 128 bytes for assembly tests.  Keep the sample's section alignment and RAM-bound checks.  See https://github.com/riscv/riscv-arch-test/blob/act4/docs/memory_map.md[Test Memory Map] for the complete layout.
+
+The `.text.rvmodel` section holds the DUT-specific code and must follow `.data`.  The macros can expand to different sizes in the DUT build and the reference-model build, and this keeps the addresses of test data, such as `begin_signature`, the same in both.  A fixed T-SEE range does the same for the T-SEE.
+
+On harts that support virtual memory, the test image must lie where the virtual-memory tests leave it mapped.  The boot code identity-maps the superpage that holds the test data, a 4 MiB megapage on RV32 or a 1 GiB gigapage on RV64, so the whole image must fit in one aligned superpage.  The tests also map fixed virtual addresses, such as 0, all ones, and aliases of the code and data; one that falls in the image's superpage overwrites its mapping.  On RV64, the image must also lie below 2^38^ (256 GiB), because the Sv39 tests run on harts with Sv48 and Sv57 too.  0x8000_0000, which the sample configurations use, works on both RV32 and RV64.  The safe ranges are:
+
+* RV32: 0x0140_0000–0x03FF_FFFF, 0x0440_0000–0x2FFF_FFFF, 0x3040_0000–0x8FFF_FFFF and 0x90C0_0000–0xFFBF_FFFF.
+* RV64: 0x4000_0000–0xBFFF_FFFF (1–3 GiB) and 0x2_0000_0000–0x3F_FFFF_FFFF (8–256 GiB).
+
+Some systems need a non-default address and size for main memory to meet these limits.
+
+=== Boot Mode
+
+Each test boots to the mode it needs.  Tests for M-mode or S-mode features define `BOOT_TO_MMODE` or `BOOT_TO_SMODE`.  Tests for U-mode features define neither and require U-mode.  Unprivileged tests also define neither, and run in U-mode if the DUT has it and in M-mode otherwise.  Hypervisor tests boot to HS-mode and enter VS-mode and VU-mode themselves.
+
+A test that boots to M-mode runs on ACT's own M-mode runtime, not on a T-SEE.  On a DUT with a standard M-mode, ACT installs a trap handler even for unprivileged tests, to report unexpected traps clearly.
+
+Tests that boot to M-mode, usually suites whose names end in `Sm`, test M-mode features and are not part of RVA23 certification.  Every test that RVA23 certification requires boots below M-mode, needs S-mode, and reaches M-mode state only through the T-SBI.
+
+[[act-tsee-mapping]]
+=== ACT's S-mode Runtime
+
+ACT's S-mode runtime is the S-mode program of <<tsbi-roles>>.  After the T-SEE enters it at `tsee_smode_entry_point`, it:
+
+. installs its S/HS-mode and VS-mode trap handlers;
+. sets `sstateen0`, `scounteren` (all ones) and `senvcfg`;
+. enters U-mode, for a test that boots to U-mode;
+. initializes the integer, floating-point and vector registers, sets up the signature pointer, and starts the test.
+
+Its trap handlers serve the T-SBI calls that tests make in U-mode, VS-mode and VU-mode: S-mode and hypervisor CSRs themselves, and everything else by forwarding the call to the T-SEE.  They also serve ACT's own calls.
+
+[[act-rvmodel]]
+=== DUT-Specific Macros ACT Uses
+
+ACT makes use of these DUT-specific macros (see <<rvmodel-macros>>):
+
+* In tests below M-mode: the interrupt macros without `_M`, and the `msip`, `mtime` and `mtimecmp` registers at `RVMODEL_MSIP_ADDRESS`, `RVMODEL_MTIME_ADDRESS` and `RVMODEL_MTIMECMP_ADDRESS`, which it accesses with T-SBI memory calls.
+* In every test: `RVMODEL_TIMER_INT_SOON_DELAY`, `RVMODEL_INTERRUPT_LATENCY`, the `RVMODEL_ACCESS_FAULT_ADDRESS*` regions, `RVMODEL_HPM_COUNTER`, `RVMODEL_MHPMEVENT_VAL`, `RVMODEL_MHPMEVENT_CODE` and `RVMODEL_FENCEI`.
+* In its M-mode runtime, for tests that boot to M-mode and on harts without S-mode: the M-mode macros, and the interrupt macros with `_M`.
+
+When ACT generates expected results on Sail, `tests/env/sail_macros.h` replaces the DUT's console, halt and interrupt macros (see <<rvmodel-examples>>).
+
+[[act-calls]]
+=== ACT Calls
+
+ACT's runtime serves these calls itself.  They use the T-SBI calling convention but are not T-SBI calls (see <<tsbi-codes>>), and only ACT may use them.
+
+[[t-act-calls]]
+.ACT Calls
+[options=header]
+[cols="2, 2, 5", options=header]
+|===
+|Call|Operation (`a0`)|Effect
+|RVTEST_RUN_IN|0x00000080|Enters a mode block (below).  `a1` is the block's mode: 1 for M, 2 for S, 3 for U, 4 for VS, 5 for VU.  `a2` is the block's first instruction as that mode sees it, or 0 if it sees it where the caller does.
+|RVTEST_RUN_END|0x00000084|Ends the innermost mode block.
+|RVTEST_RUN_END_TO|0x00000088|Ends mode blocks until the code runs in the mode in `a1` again.
+|RVTEST_SFENCE_VMA|0x12000073|Executes `sfence.vma x0, x0` in HS-mode for a caller in U-mode, which cannot execute it.  For a VS-mode or VU-mode caller, it flushes HS-mode translations, not the guest's.
+|RVTEST_GOTO_MMODE to RVTEST_GOTO_VUMODE|0x00000001 to 0x00000005|ACT's earlier mode switches, which do not return.  They remain until ACT's tests use mode blocks.
+|===
+
+[[act-mode-blocks]]
+==== Mode Blocks
+
+ACT switches privilege modes with mode blocks:
+
+[source]
+----
+  RVTEST_RUN_IN UMODE        // enter U-mode at the next instruction
+    ...                      // the block body, in U-mode
+  RVTEST_RUN_END             // return to the enclosing mode at the next instruction
+----
+
+* A block returns to the mode it was entered from, so the mode of every line of a test is known when the test is written.
+* A block's mode can be lower or higher than the enclosing mode, such as a U-mode block in HS-mode code, or an S-mode block in a test that boots to U-mode.
+* Blocks nest at most three deep.  `RVTEST_RUN_END_TO <mode>` ends every block back to the one entered from `<mode>`.
+* A test ends in its boot mode.  The macros count the open blocks while the test is assembled, and the build stops if a test ends inside a block or nests more than three deep.
+
+The runtime that owns the more privileged of the two modes performs both switches.  Entering a lower block, or ending a higher one, is an `xret` that the runtime executes in its own mode, without a trap.  The other direction is an `ecall` to that runtime.  A T-SEE is never involved.
+
+Entering a block, the runtime records the address of the body's first instruction as the enclosing mode sees it, and as the block's mode sees it.  Ending the block, it resumes the enclosing mode at the instruction after `RVTEST_RUN_END`, at the same offset from the body.  The body is therefore contiguous code that both modes see with the same layout; a body that the block's mode reaches at an alias names its entry with `RVTEST_RUN_IN <mode>, <entry>`.
+
+Entering and ending a block change only the privilege mode and the PC.  The macros clobber `a0` to `a2` and `ra`.  The interrupt enable of the runtime's own mode, `sstatus.SIE` (or `mstatus.MIE` in a test that boots to M-mode), keeps its value.  After a switch, `SPIE` (`MPIE`) is 1, and `SPP` and `hstatus.SPV` (`MPP` and `MPV`) are unspecified.
+
+[[act-tsbi-csrs]]
+=== CSRs That ACT's Tests Access Through T-SBI
+
+This list is informative.  It was measured from ACT's generated tests and runtime.
+
+CSRs that the T-SEE serves::
+`mstatus`, `mie`, `mip`, `mcounteren`, `mcountinhibit`, `menvcfg`, `menvcfgh`, `mstateen0h`, `mseccfg`, `mhpmevent3` to `mhpmevent31` and `mhpmcounter3` to `mhpmcounter31` with their high halves, `tselect`, `tdata1` to `tdata3`, `tinfo`, `tcontrol`, `mcontext` and `mhartid`, and from HS-mode `stimecmp`, `stimecmph`, `senvcfg`, `henvcfg`, `scontext`, `hcontext`, `vsiselect`, `vstopei` and `hideleg`.  The macros of the in-tree AIA configurations also access `mtopei`.
+
+CSRs that ACT's S-mode runtime serves for U-mode, VS-mode and VU-mode callers::
+`sstatus`, `sie`, `sip`, `scounteren`, `satp`, `stval`, `vsstatus`, `vstval`, `hstatus`, `hcounteren`, `hideleg`, `hie`, `hip`, `htval` and `hvip`.
+
+Every M-mode CSR in these lists is required by <<tsbi-csrs>>, or accessed by a DUT's own macros, so a T-SEE that meets <<tsbi>> runs ACT's tests.  ACT does not use every required CSR or field.  For example, its tests do not write `mstatus.TVM` or `mstatus.TSR` from S-mode, because ACT's S-mode trap handler would then trap on its own `sret`.
+
+=== Call Macros
+
+`tests/env/rvtest_tsbi.h` defines macros that make T-SBI and ACT calls.  It depends only on `tsbi.h`, which defines the `TSBI_` operation codes.
+
+* `RVTEST_TSBI_ECALL_TEST`
+* `RVTEST_TSBI_CSR_READ(csr)`, `RVTEST_TSBI_CSR_WRITE(csr, imm)`, `RVTEST_TSBI_CSR_WRITE_A1(csr)`, `RVTEST_TSBI_CSR_SET(csr, imm)` and `RVTEST_TSBI_CSR_CLEAR(csr, imm)`, where `csr` is a 12-bit CSR number such as `CSR_MIP` from `encoding.h` and `imm` is a constant that the macro loads into `a1`
+* `RVTEST_TSBI_LW`, `RVTEST_TSBI_LWP4`, `RVTEST_TSBI_LD`, `RVTEST_TSBI_SW`, `RVTEST_TSBI_SWP4` and `RVTEST_TSBI_SD`
+* `RVTEST_RUN_IN mode [, entry]`, `RVTEST_RUN_END` and `RVTEST_RUN_END_TO mode`, where `mode` is `SMODE`, `UMODE`, `VSMODE`, `VUMODE` or `MMODE`
+* `RVTEST_TSBI_SFENCE_VMA`, and `RVTEST_TSBI_GOTO_MMODE` to `RVTEST_TSBI_GOTO_VUMODE` until ACT's tests use mode blocks
+
+The `RVTEST_TSBI_*` macros clobber `a0`; those that take `imm` also clobber `a1`.  The mode-block macros clobber `a0` to `a2` and `ra`.  ACT's `+RVTEST_SET_*_INT*+` and `+RVTEST_CLR_*_INT*+` interrupt routines clobber `ra` and `a0` to `a2`.  All of them preserve the other registers.  ACT's priv-test generator therefore never allocates `ra` or `a0` to `a2` to a test.

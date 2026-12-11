@@ -1,0 +1,49 @@
+[[tsbi-design]]
+== T-SBI Design Notes
+
+This chapter explains the design of the T-SBI (see <<tsbi>>).  It is informative: it states no requirements.
+
+[[tsbi-principles]]
+=== Principles
+
+These principles guided the T-SBI, and they guide its changes:
+
+. *M-mode only.* The T-SEE provides only what needs M-mode.  Anything that S-mode can do is the S-mode program's job.
+. *Effects, not mechanisms.* Each requirement states what the S-mode program can observe, so that a T-SEE can meet it in any way, including with a custom M-mode.
+. *Independence.* A T-SEE works with any test framework, and a test framework works with any T-SEE that meets the T-SBI.
+. *No probing.* A test does not make calls to find out what a T-SEE serves.  A test framework learns that in advance.
+. *Narrow scope.* The T-SBI covers calls and entry.  How a T-SEE is placed in memory, packaged with the tests and described to a test framework is left to each framework and platform.
+. *Growth by addition.* The T-SBI may gain calls, required CSRs and required behavior, but existing ones are not removed or redefined, because test frameworks and T-SEEs come from different vendors and change at different times.
+
+[[tsbi-rationale]]
+=== Rationale
+
+Why the T-SBI is not the SBI:: The ratified SBI and OpenSBI are much larger than a test needs, and the SBI calling convention uses `a6` and `a7`, which RV32E does not have.
+
+Why the T-SEE serves S-mode and hypervisor CSRs:: Code that runs in several modes can then make the same call from every mode.  For example, a setup sequence that writes `hideleg` may run in HS-mode, VS-mode and M-mode.  It also covers CSRs that M-mode state can lock away from HS-mode, such as `stimecmp` while `menvcfg.STCE` is 0, without a special list.
+
+Why the required M-mode CSRs follow a rule:: The required set is every M-mode CSR that changes how S-mode and U-mode behave or that they cannot otherwise observe.  It is not the set that one test suite happens to use, so a new test framework can rely on it.  The excluded set keeps the T-SEE working and the entry state fixed.  Other M-mode CSRs are optional, so a T-SEE can offer more without every framework depending on it.
+
+Why delegation is fixed:: Changing `medeleg` or `mideleg` below M-mode changes where the S-mode program's own traps go.  A test that needs other delegation is an M-mode test.
+
+Why TSBI_PUTCHAR and TSBI_HALT:: The console and halt devices can be anywhere in physical memory, including above the range that a translation mode can map, such as 2^38^ bytes for Sv39.  If the S-mode program accessed them, it would have to map them into every page table it uses.  With these calls it needs no knowledge of them.  TSBI_PUTCHAR takes a character rather than a string pointer because a pointer would be a virtual address of the S-mode program.
+
+Why the encoding rule:: A T-SEE, or anyone checking one, can classify every code that reaches M-mode by its bits 1:0 alone: an instruction to perform in M-mode, or a call with its own effect.  The rule stays simple as calls are added.  So TSBI_ECALL_TEST does not use the encoding of `ecall`, which a T-SEE must not execute in M-mode.
+
+Why TSBI_ECALL_TEST records nothing:: Recording a trap needs the test framework's data layout, which a T-SEE must not depend on.
+
+Why no mode switches:: Switches among S-mode, U-mode, VS-mode and VU-mode belong to the S-mode program, which owns those modes, so they need no call.  Only handing M-mode to a test needs the T-SEE, and only tests of M-mode features need it.  TSBI_EXIT_TSEE is therefore optional.
+
+Why unsupported calls end the test:: When a framework's view of the T-SEE is wrong, the run fails instead of continuing with a wrong value.  Calls also need no status result that every caller would have to check.
+
+Why a vendor range:: A vendor may need calls for its own bring-up or debug flows.  A separate range keeps them from colliding with future T-SBI calls and with the S-mode program's calls.  Certification tests must not depend on them, so that every conforming T-SEE runs every certification test.
+
+Why TSBI_EXIT_TSEE takes a target address:: The S-mode program may run with address translation, and M-mode runs without it.  With an explicit physical target, the calling code needs no identity mapping, the M-mode code can lie anywhere, and a forwarded call reaches the same code.  Re-entry needs no address: the call resumes after the `ecall`, like any other call, so a forwarded call resumes its caller through the S-mode program.
+
+Why the re-entry point is handed over in `a0`:: A link-time symbol, such as `tsee_reentry`, works only when the test is linked with the T-SEE.  A T-SEE in firmware or a hypervisor, or one packaged separately from the tests, has no symbol for the test to link against.  An address handed over at the exit works with every T-SEE.  A jump is used rather than an `ecall`, because the M-mode code may install its own trap handler, which would receive the `ecall`.
+
+Why a table of restored state:: If the T-SEE did not restore its own state, each test framework would have to learn what state each T-SEE depends on, which couples them.  The table names the state that every T-SEE needs: the state that the T-SBI keeps from the S-mode program, such as the excluded CSRs and the reserved fields, and the M-level interrupt enables, because an M-level interrupt below M-mode would reach the T-SEE and end the test.  All other architectural state carries over, so that code can configure M-mode for the S-mode program.  That is also why a T-SEE may restore more only for implementation-specific state.
+
+Why code that does not re-enter is unrestricted:: The T-SEE needs its memory, and state that it can undo, only if it runs again.  Code that ends the test from M-mode never re-enters the T-SEE, so it may change anything, such as locking PMP entries in a PMP test.
+
+Why memory placement and configuration are left out:: Each test framework already has its own way to describe a platform, such as ACT's `test_config.yaml` (see <<act-platform-facts>>).  The T-SBI states only the guarantees that every S-mode program needs: it can use all main memory that the T-SEE does not occupy, and the T-SEE does not write to it.

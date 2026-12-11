@@ -1,0 +1,259 @@
+[[tsbi]]
+== Test Supervisor Binary Interface (T-SBI)
+
+Certification tests for a profile such as RVA23 run below M-mode, because the profile does not require a portable M-mode.  They still need some services that only M-mode can provide: reading and writing M-mode CSRs, accessing physical memory with M-mode privilege, and ending the test.  The _Test Supervisor Binary Interface_ (T-SBI) defines how tests request those services and the state they start in.  <<test-env-overview>> describes how it fits with the other pieces, and <<tsbi-design>> explains its design.
+
+[[tsbi-roles]]
+=== Roles
+
+The _Test Supervisor Execution Environment_ (T-SEE) is the M-mode software that brings the hart up and serves T-SBI calls.  It may be ordinary M-mode code linked with the tests, as the reference T-SEE is, or firmware, a monitor, or a hypervisor, as long as it meets the requirements of this chapter.  A T-SEE must not depend on any test framework.
+
+The _S-mode program_ is the software that the T-SEE hands control to.  It owns S-mode from then on and must reach M-mode only through T-SBI calls.  A test framework's runtime together with its tests is one S-mode program.
+
+This chapter applies to harts that implement S-mode.  On such a hart, S-mode means HS-mode when the H extension is implemented.  Tests that boot to M-mode, and harts without S-mode, are outside its scope.
+
+Each requirement on the T-SEE states an effect that the S-mode program can observe.  A T-SEE may produce the effect by any means, including with a custom M-mode.
+
+[[tsee-handoff]]
+=== Entry
+
+The S-mode program has one entry point, the global symbol `tsee_smode_entry_point`.  The T-SEE must transfer control there once, in S-mode, with this state:
+
+* `satp` is 0 (Bare).  When H is implemented, `hgatp` is also 0.
+* `sstatus.SIE` and `sie` are 0.
+* The integer, floating-point and vector registers are unspecified.
+* M-mode behaves as if its CSRs held the values in <<t-tsee-handoff-csrs>>.
+
+The S-mode program may rely on this state and must not rely on any other effect of the T-SEE.  How the T-SEE finds or loads the S-mode program is outside this specification.
+
+[[t-tsee-handoff-csrs]]
+.M-mode State at Entry
+[options=header]
+[cols="1, 3, 1", options=header]
+|===
+|CSR|Value|When Implemented
+|`mstatus`|All fields 0, except: on RV64, SXL and UXL are 2 (64-bit); FS is 11 (Dirty) when F or Zfinx is implemented; VS is 11 (Dirty) when a vector extension is implemented.|Always
+|`medeleg`|`0xFCB5FF`: every exception except `ecall` from S-mode and M-mode and double trap.|Always
+|`mideleg`|`0x3666`: SSI, STI, SEI, VSSI, VSTI, VSEI, SGEI and LCOFI.|Always
+|`mie`, `mip`|0|Always
+|`mcounteren`|All ones|Always
+|`mcountinhibit`|0|If implemented
+|`mhpmevent3` to `mhpmevent31`|0|Always
+|`menvcfg`|CBIE = 11, CBCFE = 1 and CBZE = 1.  All other fields 0, including STCE, PBMTE, ADUE, PMM, SSE, LPE and FIOM.|Sm1p12 or later
+|`mstateen0`|SE0, ENVCFG, CSRIND, AIA, IMSIC, CONTEXT, P1P13, SRMCFG, CTR, JVT and FCSR are 1.  All other bits 0.|Smstateen
+|`mstateen1` to `mstateen3`|SE is 1.  All other bits 0.|Smstateen
+|`mseccfg`|SSEED and USEED are 0.|Zkr
+|`stimecmp`|All ones, so that STI is not pending.|Sstc
+|===
+
+Read-only bits keep their fixed values.  On RV32, the high halves (`mstatush`, `menvcfgh`, `mstateen0h` to `mstateen3h`, and `stimecmph`) hold the corresponding bits.  The S-mode program may change some of these values later with CSR calls (see <<tsbi-csrs>>).
+
+For `medeleg` and `mideleg`, the rule is the effect: the T-SEE must deliver each listed trap to the S-mode program as if it were delegated.  A bit may be read-only 0, or the T-SEE may keep it clear in order to examine the trap first; the T-SEE must then deliver the trap in software (see <<tsee-traps>>).  The effect is fixed for the whole run.  No call changes `medeleg` or `mideleg`, and a test that needs other delegation must boot to M-mode.
+
+After entry, the S-mode program owns all S-mode, HS-mode and VS-mode state, such as `stvec`, `sscratch`, `vstvec`, `hedeleg`, `hideleg` and `vstimecmp`.  It must initialize the CSRs it uses.  The T-SEE must not access that state except to deliver a trap, to emulate an instruction, or to serve a call.
+
+[[tsee-region]]
+=== Memory
+
+The T-SEE may occupy part of main memory with its own code and data.  Where it lies, and how a test framework learns of it, are outside this specification.
+
+* The S-mode program must not read, write or execute memory that the T-SEE occupies.  The T-SEE may make that memory inaccessible to S-mode and U-mode.
+* The T-SEE must grant S-mode and U-mode read, write and execute access to all other main memory, through PMP or any other means.  The S-mode program must not depend on how the T-SEE grants it.
+* The T-SEE must not write main memory outside its own, except where a call requires it, such as TSBI_SW.
+* The S-mode program must not access the console or the halt device directly.  It uses TSBI_PUTCHAR and TSBI_HALT.
+
+[[tsbi-calls]]
+=== Calls
+
+A call is an `ecall` from S-mode, or from HS-mode when H is implemented, with the operation code in `a0`.  Arguments, if any, are in `a1` and `a2`.  A result, if any, is returned in `a0`.  A call must clobber only `a0`.  It must preserve all other registers, including `a1` and `a2`.
+
+`medeleg` delegates `ecall` from U-mode, VS-mode and VU-mode, so a call made in those modes traps to the S-mode program.  The S-mode program must serve it or forward it to the T-SEE unchanged with its own `ecall`.  So every call has the same effect from every mode.
+
+Apart from the optional TSBI_EXIT_TSEE (see <<tsbi-exit-tsee>>), the T-SBI has no call that changes privilege mode.  The S-mode program switches among the modes below M-mode itself: it enters a lower mode with `sret`, and gets control back through a trap that it receives.
+
+[[tsbi-codes]]
+==== Operation Codes
+
+An operation code is a 32-bit value; on RV64, `a0` holds it zero-extended.  The code space is divided as follows:
+
+* *0* is never a call.  It is unsupported, so that an uninitialized `a0` ends the test.
+* *Instruction calls*: codes whose bits 1:0 are 11.  The code is a 32-bit instruction encoding, and the call's effect is that instruction executed in M-mode, with the registers that <<t-tsbi>> names.  A T-SEE may serve such a call by executing a copy of the instruction.  The CSR and memory calls are instruction calls.  Other instruction encodings are reserved for future T-SBI calls.
+* *Other T-SBI calls*: multiples of 4 from 0x00000004 to 0x0000007C.  TSBI_ECALL_TEST, TSBI_HALT, TSBI_PUTCHAR and TSBI_EXIT_TSEE use this range.  The other codes in it are reserved for future T-SBI calls.
+* *S-mode program calls*: multiples of 4 from 0x00000080 to 0x000000FC.  These are the S-mode program's own calls, such as a test framework's mode switches.  The T-SBI will not define them, and a T-SEE must serve none of them.
+* *Vendor calls*: multiples of 4 from 0x00001000 to 0x00001FFC.  A T-SEE may serve its own calls in this range.  The T-SBI will not define them.  A certification test must not depend on a vendor call.
+* *ACT's existing calls*: 0x00000001 to 0x00000005, and 0x12000073 (see <<act-calls>>).  A T-SEE must serve none of them.
+* *All other codes* are reserved.
+
+A call with a reserved code, or with any code that the T-SEE does not serve, is unsupported (see <<tsbi-unsupported>>).
+
+NOTE: An instruction call's code is the instruction that the T-SEE executes on the caller's behalf.  For example, TSBI_CSR_READ of `mstatus` is 0x30002573, which is the encoding of `csrr a0, mstatus`.
+
+[[t-tsbi]]
+.T-SBI Calls
+[options=header]
+[cols="2, 2, 5", options=header]
+|===
+|Call|Operation (`a0`)|Effect
+|TSBI_CSR_READ|0x<csr>02573|Returns the value of CSR <csr> in `a0`, as `csrr a0, <csr>` in M-mode would.  See <<tsbi-csrs>>.
+|TSBI_CSR_WRITE|0x<csr>59073|Writes `a1` to CSR <csr>, as `csrw <csr>, a1` in M-mode would.
+|TSBI_CSR_SET|0x<csr>5a073|Sets the bits of `a1` in CSR <csr>, as `csrs <csr>, a1` in M-mode would.
+|TSBI_CSR_CLEAR|0x<csr>5b073|Clears the bits of `a1` in CSR <csr>, as `csrc <csr>, a1` in M-mode would.
+|TSBI_LW|0x0005a503|Loads the word at physical address `a1` with M-mode access rights and returns it in `a0`.
+|TSBI_LWP4|0x0045a503|As TSBI_LW, at physical address `a1` + 4.
+|TSBI_LD|0x0005b503|As TSBI_LW, for a doubleword.  RV64 only.
+|TSBI_SW|0x00c5a023|Stores the word in `a2` at physical address `a1` with M-mode access rights.
+|TSBI_SWP4|0x00c5a223|As TSBI_SW, at physical address `a1` + 4.
+|TSBI_SD|0x00c5b023|As TSBI_SW, for a doubleword.  RV64 only.
+|TSBI_ECALL_TEST|0x00000004|Returns past the `ecall` with the address of the `ecall` in `a0`.  Writes no memory.  It tests an `ecall` to the execution environment; a caller that checks it records `a0` itself.
+|TSBI_HALT|0x00000008|Ends the test.  `a1` = 0 reports a pass; any other value reports a failure.  Does not return.
+|TSBI_PUTCHAR|0x0000000C|Writes the character in bits 7:0 of `a1` to the platform's console.
+|TSBI_EXIT_TSEE|0x00000010|Optional.  Hands M-mode to the code at physical address `a1`, with the address of the T-SEE's re-entry point in `a0`.  If the code re-enters the T-SEE, the call resumes after the `ecall`.  See <<tsbi-exit-tsee>>.
+|===
+
+<csr> is a 12-bit CSR number in bits 31:20 of the operation code.  The memory calls must use the physical address without translation, as M-mode with `mstatus.MPRV` = 0 would.  They are meant for memory-mapped devices such as `mtime`.
+
+[[tsbi-csrs]]
+==== CSRs
+
+The CSR calls can name any CSR.  This section defines which ones a T-SEE serves.
+
+The T-SEE must serve:
+
+* every S-mode and hypervisor CSR that the hart implements;
+* the required M-mode CSRs in <<t-tsbi-required-csrs>> whose condition the DUT meets;
+* every M-mode CSR that the DUT's own DUT-specific macros access through calls.
+
+The T-SEE may also serve other M-mode CSRs.  It must not serve the excluded CSRs in <<t-tsbi-excluded-csrs>>.  A call for a CSR that the T-SEE does not serve is unsupported (see <<tsbi-unsupported>>).
+
+A caller in HS-mode may access S-mode and hypervisor CSRs directly or with a call.  The call must also work when M-mode state makes the CSR inaccessible to HS-mode, such as `stimecmp` while `menvcfg.STCE` is 0.
+
+A served call must have the effect of the CSR instruction executed in M-mode, except that a write must leave the reserved fields in <<t-tsbi-reserved-fields>> unchanged.  A read must return every field, including the reserved fields.  On RV32, the T-SEE must also serve the high half of each served CSR, such as `menvcfgh`.
+
+The effect is defined by a standard M-mode.  A DUT with a custom M-mode may lack a CSR or field that the T-SEE must serve, and control the same behavior in another way.  Its T-SEE must then emulate the CSR: a write must have the effect on S-mode and U-mode that it would have on a standard M-mode, and a read must return what the standard CSR would hold.  For example, suppose the DUT has no `mcounteren`, and a custom M-mode register controls whether S-mode can read `time`.  After a call that clears `mcounteren.TM`, the T-SEE must have set the custom register so that reading `time` in S-mode raises an illegal-instruction exception, and a call that reads `mcounteren` must return TM as 0.
+
+[[t-tsbi-required-csrs]]
+.Required M-mode CSRs
+[options=header]
+[cols="2, 1, 4", options=header]
+|===
+|CSR|Condition|Why a test below M-mode needs it
+|`mstatus`|Always|TW, TVM and TSR control which instructions S-mode and U-mode may execute.
+|`mie`, `mip`|Always|Raising S-level interrupts through the writable bits of `mip`, and reading and enabling interrupts.
+|`mcounteren`|Always|Which counters S-mode can read.
+|`mcountinhibit`|If implemented|Starting and stopping the counters that S-mode and U-mode read.
+|`mhpmevent3` to `mhpmevent31`, `mhpmcounter3` to `mhpmcounter31`|Each implemented counter|Selecting the events that `hpmcounter3` to `hpmcounter31` count, and, with Sscofpmf, setting up counter-overflow interrupts.
+|`menvcfg`|Sm1p12 or later|Enabling the S-mode and U-mode features it controls, such as Svpbmt, Svadu, Sstc, Zicbom, Zicboz, Zicfilp, Zicfiss and pointer masking.
+|`mstateen0` to `mstateen3`|Smstateen|Granting S-mode and U-mode access to state.
+|`mseccfg`|Zkr|SSEED and USEED, which grant S-mode and U-mode access to `seed`.
+|`mvien`, `mvip`|Smaia|Raising and routing S-level interrupts.
+|`tselect`, `tdata1` to `tdata3`, `tinfo`, `tcontrol`, `mcontext`|Sdtrig, each if implemented|Configuring triggers that fire in S-mode and U-mode.
+|`mhartid`|Always|Identifying the hart.  Read only.
+|===
+
+[[t-tsbi-excluded-csrs]]
+.Excluded M-mode CSRs
+[options=header]
+[cols="2, 3", options=header]
+|===
+|CSR|Reason
+|`mtvec`, `mscratch`, `mepc`, `mcause`, `mtval`, `mtval2`, `mtinst`|The T-SEE's own trap handling.
+|`mnscratch`, `mnepc`, `mncause`, `mnstatus`|The T-SEE's own NMI handling (Smrnmi).
+|`medeleg`, `mideleg`|Fixed at entry (see <<tsee-handoff>>).
+|`pmpcfg0` to `pmpcfg15`, `pmpaddr0` to `pmpaddr63`|The T-SEE's memory protection, which the S-mode program does not see (see <<tsee-region>>).
+|===
+
+[[t-tsbi-reserved-fields]]
+.Reserved Fields
+[options=header]
+[cols="1, 2, 3", options=header]
+|===
+|CSR|Fields|Reason
+|`mstatus`|MIE, MPIE, MPP, MPV, GVA, MPRV, MDT, MPELP, MBE|The T-SEE's own trap and execution state.
+|`mstatus`|SXL, SBE|The XLEN and endianness of the S-mode program, fixed at entry.  S-mode changes UXL and UBE through `sstatus`.
+|`mseccfg`|MML, MMWP, RLB, MLPE, PMM|M-mode memory protection, landing pads and pointer masking.
+|===
+
+[[tsee-traps]]
+=== Traps to M-mode
+
+After entry, the T-SEE must handle each trap that reaches M-mode in one of three ways:
+
+. An `ecall` from S-mode is a call.  The T-SEE must serve it, or end the test if it does not support it (see <<tsbi-unsupported>>).
+. A trap in the delegation set of <<t-tsee-handoff-csrs>> must reach the S-mode program as if it had been delegated.  Such a trap reaches M-mode when its delegation bit is read-only 0, or when the T-SEE keeps the bit clear in order to examine the trap first.  The T-SEE must then either forward the trap to the S-mode program in software, or, for an instruction that it emulates, perform the instruction and resume after it, so that the S-mode program sees no trap.
+. Any other trap must end the test as a failure.  This includes a trap taken while serving a call, an M-level interrupt, and an `ecall` from M-mode.  The T-SEE should report the trap's cause, address and value on the console first.
+
+The T-SEE must not record traps in memory.  A test that checks a trap records it in the S-mode program, which receives every trap that the tests expect.
+
+NOTE: For example, a DUT may implement no `time` CSR in hardware, although the profile requires it.  Its T-SEE keeps illegal-instruction exceptions in M-mode.  When S-mode or U-mode reads `time` and the counter-enable bits permit the read, the T-SEE reads the platform timer, writes the value to the destination register and resumes after the instruction.  Otherwise it forwards the exception that a hart with `time` would raise, and it forwards every other illegal-instruction exception unchanged.  To the S-mode program, `time` behaves as if the hart implemented it.
+
+[[tsbi-unsupported]]
+=== Unsupported Calls
+
+A call is unsupported if its operation code is not a call in <<t-tsbi>> or a vendor call that the T-SEE serves, if it is an optional call that the T-SEE does not serve, if it is a CSR call in a form other than the four in <<t-tsbi>>, or if it names a CSR that the T-SEE does not serve.  An unsupported call is an error in the test.  The T-SEE must end the test as a failure and must not return to the caller.  It should report the operation code on the console first.
+
+So a test cannot make a call to find out whether the T-SEE serves it.  A test framework learns which optional CSRs and vendor calls a T-SEE serves, and which instructions it emulates, by means outside this specification.
+
+An S-mode program that receives a call it does not serve must forward it to the T-SEE unchanged, so that an unsupported call has the same result from every mode.  The T-SEE must never pass a call back to the S-mode program.
+
+[[tsbi-exit-tsee]]
+=== Optional: Exiting the T-SEE
+
+NOTE: This section is a draft under evaluation.
+
+A T-SEE may serve TSBI_EXIT_TSEE, which hands M-mode to the caller's own code, such as a test framework's M-mode runtime and its tests.  The T-SEE steps aside, and the code runs in M-mode until it re-enters the T-SEE or ends the test by its own means.  A T-SEE may serve the call only on a hart with a standard M-mode.  A test framework learns whether a T-SEE serves it by means outside this specification; if the T-SEE does not, the call is unsupported.  A certification test for a profile that does not require M-mode must not depend on it.
+
+This section uses these terms:
+
+* _Exiting the T-SEE_ is making the TSBI_EXIT_TSEE call.
+* The _re-entry point_ is a T-SEE routine, whose address the T-SEE hands to the code when it exits.
+* _Re-entering the T-SEE_ is jumping to the re-entry point, in M-mode.  It is the only way back into the T-SEE after an exit.  Code that reaches a lower mode by any other means, such as its own `mret`, has not re-entered the T-SEE, and the T-SEE's behavior is then unspecified.
+
+[[tsbi-exit]]
+==== Exit
+
+`a1` holds the physical address of the M-mode code, the _target_.  The call may be made from any mode below M-mode, with any address translation.  The T-SEE saves the address after the `ecall` and the state that <<t-tsbi-exit-state>> lists as restored, and then jumps to the target in M-mode, with this state:
+
+* `a0` holds the address of the re-entry point.  All other integer registers are preserved.
+* `mstatus.MIE` and `mstatus.MPRV` are 0.
+* Other M-mode state holds the values that the S-mode program can observe through CSR calls.  The state that <<t-tsbi-exit-state>> lists as restored is unspecified.
+
+[[tsbi-exit-run]]
+==== Running in M-mode
+
+After an exit, the code owns M-mode.  It may change any M-mode state, including the state that the T-SEE restores, and it may install its own trap handler.  The T-SEE is not involved while the code runs.  T-SBI calls are not available, because an `ecall` from M-mode is not a call.  A trap taken before the code installs its own trap handler reaches the T-SEE and ends the test (see <<tsee-traps>>).
+
+Code that re-enters the T-SEE must not, before it re-enters:
+
+* write the memory that the T-SEE occupies;
+* make a change that the T-SEE cannot undo, such as locking a PMP entry or setting `mseccfg.MML` or `mseccfg.MMWP`, which only a reset clears.
+
+Code that never re-enters the T-SEE has no such restriction.  It must end the test by its own means, such as with the DUT's `RVMODEL_HALT_*` macros (see <<rvmodel-m>>).
+
+[[tsbi-reentry]]
+==== Re-entry
+
+The code re-enters the T-SEE by jumping to the re-entry point, in M-mode.  The T-SEE then:
+
+* restores the state that <<t-tsbi-exit-state>> lists as restored, to its values at exit;
+* resumes the caller after the exit `ecall`, in the mode that made the call, with the state that <<t-tsbi-exit-state>> gives.
+
+A call that the S-mode program forwarded resumes after the S-mode program's own `ecall`, and the S-mode program then resumes the original caller as it does for any forwarded call.  The requirements of this chapter apply again from then on.
+
+[[t-tsbi-exit-state]]
+.State After Re-entry
+[options=header]
+[cols="3, 1, 3", options=header]
+|===
+|State|After re-entry|Why
+|`mtvec`, `mscratch`; with Smrnmi, `mnscratch`, `mnepc`, `mncause` and `mnstatus`|Restored|The T-SEE's trap and NMI handling.
+|`medeleg`, `mideleg`|Restored|Delegation is fixed (see <<tsee-handoff>>).
+|`pmpcfg0` to `pmpcfg15`, `pmpaddr0` to `pmpaddr63`|Restored|The memory guarantees of <<tsee-region>>.
+|The reserved fields of `mstatus` and `mseccfg` (see <<t-tsbi-reserved-fields>>)|Restored|The T-SEE's trap and execution state.
+|The bits of `mie` for the interrupts that the restored `mideleg` does not delegate, such as MSIE, MTIE and MEIE|Restored|No M-level interrupt may reach the T-SEE.
+|`mepc`, `mcause`, `mtval`, `mtval2`, `mtinst`; integer register `a0`|Unspecified|The T-SEE uses them to resume the caller.
+|All other architectural state, such as the other integer registers, the floating-point and vector registers, the other fields of `mstatus`, the rest of `mie`, `menvcfg`, `mstateen0` to `mstateen3`, `mcounteren`, the counters, the triggers, all S-mode, HS-mode and VS-mode state, and the state of devices such as `mtimecmp`|Carried over|The code may configure M-mode for the S-mode program.
+|===
+
+A T-SEE may also save and restore implementation-specific state, such as custom CSRs or its own memory.  It must not change any other architectural state on re-entry, so that state carried over keeps the values that the code left.  For example, code can set `menvcfg` or `mcounteren` in M-mode and re-enter the T-SEE, and the S-mode program then runs with that setup.
+
+NOTE: Open question: PMP.  Restoring PMP keeps the memory guarantees of <<tsee-region>>, but it stops a test from configuring PMP in M-mode and then checking it from S-mode.  The alternative is to carry PMP over, and make the test responsible for the memory guarantees once it changes PMP.

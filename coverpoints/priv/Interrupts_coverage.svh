@@ -1383,7 +1383,7 @@ covergroup Interrupts_Sm_cg with function sample(ins_t ins);
 
         // Enter VS-mode or VU-mode with two or three of MSI (M-level), SSI (delegated to HS-mode by mideleg) and VSSI
         // (delegated to VS-mode by hideleg) pending and enabled, sampled at the T-SBI call: an ecall with
-        // a0 = TSBI_GOTO_VSMODE (4) or TSBI_GOTO_VUMODE (5) (CTP abstraction.adoc)
+        // a0 = TSBI_GOTO_VSMODE (4) or TSBI_GOTO_VUMODE (5) (CTP act.adoc)
         ecall: coverpoint ins.current.insn {
             bins ecall = {ECALL};
         }
